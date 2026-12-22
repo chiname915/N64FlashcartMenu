@@ -58,7 +58,6 @@ Hook 功能采用 [john-steinmeyer/sc64-savestates](https://github.com/john-stei
 ### 其他功能
 
 - 已整合上游最新主分支功能，包括 ROM 补丁（IPS/BPS/UPS/APS/xDelta）、USB 文件管理命令、SD 卡低空间警告、Datel 金手指改进、无烧录卡时 Flashcart Info 崩溃修复等。
-- 新增 SNES 模拟器 sodium64 的补丁 ROM 头识别改进与 ROM 转换脚本增强，支持 Unicode 文件名和 512 字节 copier header 自动剥离。
 
 ## 安装与使用
 

@@ -37,7 +37,6 @@ Files are made available:
 		- 新增 `labels.db` 预览图支持：从 SD 卡 `/menu/labels.db` 读取游戏标签/缩略图，用于文件浏览器和 ROM 启动页预览；显示优先级为本地 `boxart/<ROM名>.png` → `labels.db` 缩略图 → 默认封面，并缓存最近 3 张预览图以便快速回滚显示。
 		- 浏览器和 ROM 启动页统一使用底部居中缩放绘制预览图（`BOXART_X + BOXART_WIDTH / 2` 水平居中、`BOXART_Y + BOXART_HEIGHT` 底部对齐），支持自定义预览图开关。
 		- 支持自定义预览图开关、列表循环滚动、背景音乐/字体/预览源等菜单设置，并允许开关项按确认键直接切换且保持菜单打开。
-		- 新增 SNES 模拟器 sodium64 的补丁 ROM 头识别改进与 ROM 转换脚本增强，支持 Unicode 文件名和 512 字节 copier header 自动剥离。
 
 - **Bug Fixes**
 	- 优化背景音乐播放时列表操作的流畅度，修复预览图解码与音频解码争抢时间导致的卡顿。

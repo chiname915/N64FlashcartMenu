@@ -6,6 +6,55 @@ Files are made available:
 - **For the 64Drive**, download and use the `menu.bin` file in the root of your SD card.
 - **For compatible Emulators**, download and use the `N64FlashcartMenu.n64` file.
 
+## Release Notes 2026-12-22 - eme915-dev 中文定制版
+
+- **New Features**
+	- 已整合上游最新主分支功能，包括 ROM 补丁（IPS/BPS/UPS/APS/xDelta）、USB 文件管理命令、SD 卡低空间警告、Datel 金手指改进、无烧录卡时 Flashcart Info 崩溃修复等。
+	- **Hook 游戏内功能**
+		- 即时存档：支持游戏内保存/读取存档、带缩略图的槽位面板，槽位数量随 SD 卡空间扩展；64MB 游戏支持直接读写 SD 卡存档；支持挂起/恢复游戏。
+		- 截屏：可通过自定义快捷键将当前游戏画面保存为 PNG 到 SD 卡。
+		- 慢动作与逐帧：支持游戏内慢动作、暂停和逐帧步进。
+		- FreeCam 自由镜头：支持在存档画面或实时游戏上自由移动、缩放、旋转镜头，并可切换 HUD 与距离雾。
+		- 虚拟手柄记忆卡：游戏可使用保存在 SD 卡上的虚拟 Controller Pak；支持在手柄记忆卡管理器中导入/导出手柄记忆卡与单个存档。
+		- 映射记忆卡自动切换（Shadow Controller Pak）：按游戏自动备份/恢复实体手柄记忆卡，支持中断恢复、旧式序列号提示与修复，以及启动前警告。
+		- 自定义快捷键：支持全局快捷键和单个游戏独立快捷键配置。
+		- Hook 中文面板：使用文泉驿 12×12 点阵字库，支持 Hook 总开关及即时存档、虚拟手柄记忆卡、截图、慢动作、快捷键等二级开关菜单；ROM 选项和菜单设置均可直接切换。
+		- 退出到菜单、重置按钮重启当前游戏、ROM 自动加载，以及收藏夹和历史记录扩展。
+	- **RTC 控制**
+		- 新增 Joybus RTC 禁用选项（“禁用RTC（动物森林需关闭）”），可配合特制 SC64 固件在启动 ROM 前关闭 RTC；神游 Animal Forest 等需要关闭 RTC 的游戏可使用该选项。
+	- **视频播放**
+		- 新增视频播放器：支持 MPEG-1/MPEG-PS（`.m1v`、`.mpg`、`.mpeg`、`.dat`、`.dv64`）及 H.264（`.h264`、`.264`、`.avc`）视频，最大分辨率 352×288，宽度需为 32 的倍数、高度需为 16 的倍数。
+		- MPEG-PS 支持内嵌 MP2 音轨，也支持同名 `.wav64` 音轨；播放前自动停止背景音乐并释放数据库缓存，播放结束后恢复。
+	- **背景音乐**
+		- 新增背景音乐文件选择：可从 SD 卡 `/menu/bgm` 目录选择 MP3/FLAC 音乐，支持关闭、单曲循环和全部循环模式。
+		- 针对 4MB/8MB 主机使用不同的 MP3/FLAC 解码缓冲区；播放背景音乐时降低预览图解码预算分配，减少列表操作卡顿。
+	- **字体切换**
+		- 新增自定义字体选择：可从 SD 卡 `/menu/fonts` 目录选择 `.font64` 字体，配置保存到 `menu/config.ini`，重启菜单后生效；支持“默认字体”和多个自定义字体文件。
+		- 新增字体资源并更新字体映射：柳煦芳润黑体粗体、破晓像素、汉仪小松备忘录简、文泉驿点阵宋体12px。
+	- **中文界面与预览**
+		- 全菜单中文化：浏览器、设置编辑器、ROM 信息、存档管理、Hook 面板、视频/音乐提示、错误信息等界面均使用中文。
+		- ROM 信息数据库改为内置 `rom:/menu/gameinfo.db`；移除 `rom_info.meta` 结构及旧截图回退逻辑，保留 ROM-Pak `libdragon.version` 读取。
+		- 新增 `labels.db` 预览图支持：从 SD 卡 `/menu/labels.db` 读取游戏标签/缩略图，用于文件浏览器和 ROM 启动页预览；显示优先级为本地 `boxart/<ROM名>.png` → `labels.db` 缩略图 → 默认封面，并缓存最近 3 张预览图以便快速回滚显示。
+		- 浏览器和 ROM 启动页统一使用底部居中缩放绘制预览图（`BOXART_X + BOXART_WIDTH / 2` 水平居中、`BOXART_Y + BOXART_HEIGHT` 底部对齐），支持自定义预览图开关。
+		- 支持自定义预览图开关、列表循环滚动、背景音乐/字体/预览源等菜单设置，并允许开关项按确认键直接切换且保持菜单打开。
+		- 新增 SNES 模拟器 sodium64 的补丁 ROM 头识别改进与 ROM 转换脚本增强，支持 Unicode 文件名和 512 字节 copier header 自动剥离。
+
+- **Bug Fixes**
+	- 优化背景音乐播放时列表操作的流畅度，修复预览图解码与音频解码争抢时间导致的卡顿。
+	- 修复视频播放器 MPEG/MP2 音频启动异常及播放前缓存占用问题。
+
+- **Other**
+	- 更新中文文档与功能说明。
+	- 新增字库构建规则及外部字体文件映射。
+
+### Breaking changes
+- None.
+
+### Notes
+- 推荐安装 4MB Expansion Pak（扩展内存卡，安装后主机总内存为 8MB），以获得更完整的 Hook、即时存档、FreeCam 和视频播放体验。
+- 针对 4MB/8MB 内存主机进行了优化：默认使用 4M 字库；背景音乐按内存大小自动选择 MP3/FLAC 解码缓冲区；浏览器预览图最多缓存 3 张并限制每帧解码预算；视频播放前释放数据库缓存、播放后自动恢复，降低 4MB 主机内存不足的风险。
+- 本项目基于上游 N64FlashcartMenu 并将本地定制功能保持在中文本地版 `eme915-dev` 分支。
+
 ## Release Notes 202x-vFuture
 
 - **New Features**

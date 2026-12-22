@@ -1,220 +1,109 @@
-# Save states for the SummerCart64 (N64FlashcartMenu fork)
+# N64FlashcartMenu eme915-dev 中文定制版
 
-Developed by John Steinmeyer: a fork of Polprzewodnikowy's
-[N64FlashcartMenu](https://github.com/Polprzewodnikowy/N64FlashcartMenu) 0.3.4 (AGPL-3.0) that adds save states,
-a free camera on saved moments, a virtual Controller Pak, slow motion, screenshots and configurable hotkeys
-for the SummerCart64.
-Everything the stock menu does, it still does. Problems with the additions belong in this repository's issues,
-not upstream's, with the first line of the Menu information screen (Start, then Menu
-information) in the report.
+基于 [n64brew/N64FlashcartMenu](https://github.com/n64brew/N64FlashcartMenu) 的中文本地定制分支，整合了
+[john-steinmeyer/sc64-savestates](https://github.com/john-steinmeyer/sc64-savestates) 的 SummerCart64 Hook 功能，
+保留上游全部基础功能，并增加中文界面、视频播放、背景音乐选择、字体切换、预览图增强和 4MB/8MB 内存优化。
 
-[![Save states on original N64 hardware with the SummerCart64: the 1.2 video](docs/media/video.jpg)](https://www.youtube.com/watch?v=ZGR4FXc2xOI)
+本地仓库：`https://github.com/chiname915/N64FlashcartMenu`（分支 `eme915-dev`）
 
-[Watch the 1.2 video (3 minutes)](https://www.youtube.com/watch?v=ZGR4FXc2xOI): screenshots, the per-game options, custom
-hotkeys, the panel, swapping the Controller Pak mid-game and frame step, on the console. The
-[1.0 video](https://www.youtube.com/watch?v=yBQcb5c4tq0) shows a load, slow motion, suspend and resume.
+详细更新内容见 [CHANGELOG.md](CHANGELOG.md)。
 
-New in 2.0: save states for the 64 MB games, Conker's Bad Fur Day, Resident Evil 2 and
-Pokemon Stadium 2. They fill the cartridge's memory, so their states go straight to the
-SD card: a save takes about five seconds, a load about three. The menu also keeps up to
-256 favorites in the order you set and 50 games in History, and the reset button can
-restart the game you're playing instead of going to the menu. 1.9 brought FreeCam, a fix
-for the faint stutter a load left in the sound of GoldenEye 007 and some other games, and
-screenshots in the menu without the wait; 1.8 let the list of slots grow on the card as
-you use it and fixed Set ROM to autoload; 1.7 set hotkeys for every game at once; 1.6
-fixed the vertical jitter with the virtual pak on; 1.5 the freeze after a load that 1.2
-to 1.4 could hit; 1.4 brought ROM autoload back; 1.3 the pak transfers and the live port
-list. The [changelog](CHANGELOG.md) has the details.
+## 主要功能
 
-What it adds:
+### Hook 游戏内功能
 
-- Save states. Hold L + R + D-pad Up in a game to save, L + R + D-pad Down to load,
-  R + Z + Start for a slot panel with thumbnails, as many slots as the card has room
-  for. States persist on the SD card.
-  Nothing stays resident in the console's memory, so games that use the whole
-  Expansion Pak work too. The 64 MB games save straight to the card.
-- A virtual Controller Pak. A game that uses one gets a pak that lives on the SD
-  card, whether or not a real one is plugged in. On by default for the games known
-  to use one, in the port you pick, and it can be pulled out and put back from the
-  panel mid-game, for games that want a Rumble Pak in that port at other times.
-  Saves move between it and a real Controller Pak from the menu, single notes or
-  whole paks, with the real pak backed up first.
-- Suspend and resume. Suspend a game to a slot, switch the console off, and the
-  next launch of that game picks up where you left it.
-- Exit to menu. Back to the SC64 menu from inside a game, on the panel's Game page,
-  with anything still on its way to the SD card written first.
-- FreeCam. A free camera on any saved moment, or on the live game: the frozen frame
-  redrawn by the console from wherever you point it, with zoom, roll, the HUD and fog
-  switchable and a screenshot key; the game carries on when you leave.
-- Slow motion and frame step, per game.
-- Screenshots. A button of your choice writes the screen to the SD card as a PNG.
-- Configurable hotkeys, for every game or per game.
-- Homebrew too. Games built with libdragon get save states as well.
-- Favorites and history. Up to 256 favorites, moved into the order you want and added
-  straight from the file list; the last 50 games in History.
-- A reset button that restarts the game. With Reset Button set to Restart game in the
-  menu's settings, the console's reset button starts the game you're playing again,
-  save states and all, instead of going back to the menu. It works in games with Save
-  States, the virtual pak or a screenshot button on; other games go to the menu.
-- ROM autoload. Set a game to boot straight from power-on, with everything above
-  armed; Exit to menu on the panel gets you to the menu, and holding Start while
-  switching on turns the autoload off.
+Hook 功能采用 [john-steinmeyer/sc64-savestates](https://github.com/john-steinmeyer/sc64-savestates) 的实现并整合到本中文定制版：
 
-FreeCam controls (C-right on a state in the slot panel opens it on that state, FreeCam here on the
-panel's Game page on the live game):
+- **即时存档**：游戏内随时保存/读取存档；支持带缩略图的槽位面板，槽位数量随 SD 卡空间扩展；64MB 游戏支持直接读写 SD 卡存档；支持挂起与恢复游戏。
+- **截屏**：通过自定义快捷键将当前游戏画面保存为 PNG 到 SD 卡。
+- **慢动作与逐帧**：支持游戏内慢动作、暂停和逐帧步进。
+- **FreeCam 自由镜头**：在存档画面或实时游戏上自由移动、缩放、旋转镜头，并可切换 HUD 与距离雾。
+- **虚拟手柄记忆卡（Controller Pak）**：游戏可使用保存在 SD 卡上的虚拟手柄记忆卡；支持在手柄记忆卡管理器中导入/导出手柄记忆卡与单个存档。
+- **映射记忆卡自动切换（Shadow Controller Pak）**：按游戏自动备份/恢复实体手柄记忆卡，支持中断恢复、旧式序列号提示与修复，以及启动前警告。
+- **自定义快捷键**：支持全局快捷键和单个游戏独立快捷键配置。
+- **Hook 中文面板**：使用文泉驿 12×12 点阵字库，支持 Hook 总开关及即时存档、虚拟手柄记忆卡、截图、慢动作、快捷键等二级开关菜单；ROM 选项和菜单设置均可直接切换并保持菜单打开。
+- **其他 Hook 增强**：退出到菜单、重置按钮重启当前游戏、ROM 自动加载、libdragon Homebrew 支持，以及收藏夹（最多 256 个）和历史记录（最多 50 个）扩展。
 
-| Key | What it does |
-| --- | --- |
-| Start | A screenshot of the view, saved like any other |
-| Stick | Look around |
-| C-up, C-down | Move forward, back |
-| C-left, C-right | Move sideways |
-| D-pad up, down | Move up, down |
-| D-pad left | HUD layer off and on (health bars, text); some games keep part of theirs |
-| D-pad right | Distance fog off and on |
-| L held | Movement and look four times faster |
-| Z held | Movement and look four times slower, for lining up a shot |
-| R tapped | Far plane four times further out, and back: scenery the game cut off in the distance appears |
-| R held, stick forward or back | Zoom in or out |
-| R held, stick left or right | Roll: tilt the picture |
-| R held + A | Resets the lens only: zoom, roll, far plane; the camera stays put |
-| A | Resets everything back: camera, zoom, roll, far plane |
-| B | Resumes the game from the state, as a normal load would |
+### RTC 控制
 
-It needs an Expansion Pak. It is developed and tested on an original NTSC N64 with NTSC
-games; I have not tried a PAL console, the Analogue 3D or the M64. 281 of the 299 games
-I've tried work:
-[the compatibility list](docs/savestates.md#compatibility).
+- 新增 Joybus RTC 禁用选项（“禁用RTC（动物森林需关闭）”），可配合特制 SC64 固件在启动 ROM 前关闭 RTC。
+- 神游 Animal Forest 等需要关闭 RTC 的游戏可在菜单设置中启用该选项。
 
-![A state loaded from the slot panel](docs/media/preview.gif)
+### 视频播放
 
-- [Save states: setup, usage, compatibility, how it works](docs/savestates.md)
-- Download `sc64menu.n64` from the Releases page, copy it to the root of the SD card,
-  then switch Save States on per game in the ROM's options.
+- 支持 MPEG-1/MPEG-PS（`.m1v`、`.mpg`、`.mpeg`、`.dat`、`.dv64`）和 H.264（`.h264`、`.264`、`.avc`）视频。
+- 最大分辨率 352×288，宽度需为 32 的倍数，高度需为 16 的倍数。
+- MPEG-PS 支持内嵌 MP2 音轨，也支持同名 `.wav64` 音轨；播放前自动停止背景音乐并释放数据库缓存，播放结束后恢复。
 
-Not affiliated with or endorsed by Nintendo. This is a fork of the open-source
-N64FlashcartMenu (AGPL-3.0); it ships no game data of any kind.
+### 背景音乐
 
-Everything below is the unchanged upstream README.
+- 可从 SD 卡 `/menu/bgm` 目录选择 MP3/FLAC 音乐作为背景音乐。
+- 支持关闭、单曲循环和全部循环模式。
+- 针对 4MB/8MB 主机使用不同的 MP3/FLAC 解码缓冲区；播放背景音乐时降低预览图解码预算，减少列表操作卡顿。
 
----
+### 字体切换
 
-![Build](https://github.com/polprzewodnikowy/N64FlashcartMenu/actions/workflows/build.yml/badge.svg)
-![GitHub Org's stars](https://img.shields.io/github/stars/Polprzewodnikowy/N64FlashcartMenu)
-[![Average time to resolve an issue](http://isitmaintained.com/badge/resolution/Polprzewodnikowy/N64FlashcartMenu.svg)](http://isitmaintained.com/project/Polprzewodnikowy/N64FlashcartMenu "Average time to resolve an issue")
-[![Percentage of issues still open](http://isitmaintained.com/badge/open/Polprzewodnikowy/N64FlashcartMenu.svg)](http://isitmaintained.com/project/Polprzewodnikowy/N64FlashcartMenu "Percentage of issues still open")
-[![#yourfirstpr](https://img.shields.io/badge/first--timers--only-friendly-blue.svg)](https://github.com/Polprzewodnikowy/N64FlashcartMenu/blob/main/CONTRIBUTING.md)
+- 可从 SD 卡 `/menu/fonts` 目录选择 `.font64` 自定义字体，配置保存到 `menu/config.ini`，重启菜单后生效。
+- 内置可用字体：柳煦芳润黑体粗体、破晓像素、汉仪小松备忘录简、文泉驿点阵宋体12px。
 
-# N64FlashcartMenu
-An open source menu for N64 flashcarts that aims to support as many as possible.  
-This menu is not affiliated with any particular flashcart and does not necessarily expose all possible firmware features.
+### 中文界面与预览图
 
-> [!TIP]
-> Help sponsor development [NetworkFusion on Ko-Fi](https://ko-fi.com/networkfusion). Or submit your Pull Request.
+- 全菜单中文化：浏览器、设置编辑器、ROM 信息、存档管理、Hook 面板、视频/音乐提示、错误信息等界面均使用中文。
+- ROM 信息数据库改为内置 `rom:/menu/gameinfo.db`。
+- 新增 `labels.db` 预览图支持：从 SD 卡 `/menu/labels.db` 读取游戏标签/缩略图，用于文件浏览器和 ROM 启动页预览。
+- 预览图显示优先级：本地 `boxart/<ROM名>.png` → `labels.db` 缩略图 → 默认封面；缓存最近 3 张预览图以便快速回滚显示。
+- 浏览器和 ROM 启动页统一使用底部居中缩放绘制预览图，支持自定义预览图开关。
+- 支持列表循环滚动、Hook 高级设置、背景音乐/字体/预览源等菜单设置。
 
-> [!TIP]
-> New users are invited to read the latest [Documentation / User Guide](./docs/00_index.md).
+### 其他功能
 
-## Flashcart Support
-This menu aims to support as many N64 flashcarts as possible.  
-The current state of support is:
+- 已整合上游最新主分支功能，包括 ROM 补丁（IPS/BPS/UPS/APS/xDelta）、USB 文件管理命令、SD 卡低空间警告、Datel 金手指改进、无烧录卡时 Flashcart Info 崩溃修复等。
+- 新增 SNES 模拟器 sodium64 的补丁 ROM 头识别改进与 ROM 转换脚本增强，支持 Unicode 文件名和 512 字节 copier header 自动剥离。
 
-### Supported
-* SummerCart64
-* 64Drive
-
-### Help wanted (Work in Progress)
-* EverDrive-64 (X and V series)
-* DaisyDrive
-* EverDrive-64 Pro series
-* ED64P (clones)
-
-### Not yet planned
-* Doctor V64
-* PicoCart
-
-
-## Current (notable) menu features
-* Fully Open Source.
-* Loads all known N64 games, even if they are byteswapped.
-* Fully emulates the 64DD and loads 64DD disks (SummerCart64 only).
-* Emulator support (NES, SNES, GB, GBC, SMS, GG, CHF) ROMs.
-* N64 ROM box art image support.
-* Background image (PNG & JPEG) support.
-* Comprehensive ROM save database (including homebrew headers).
-* Comprehensive ROM information display.
-* Real Time Clock support.
-* Music player for MP3 & FLAC, with id metadata support.
-* Menu background music & sound effects.
-* N64 ROM fast reboot option (on reset).
-* ROM history and favorites.  
-* ROM Datel code editor.
-* Zip archive browsing and file extraction.
-* Controller Pak backup and restore (including individual notes).
-* Game art image switching.
-* N64 ROM patch (APS, IPS, BPS, xdelta) support.
-
-
-## Aims
-* Support as many N64 Flashcarts as possible.
-* Be open source, using permissively licensed third-party libraries.
-* Be testable in an emulated environment (Ares).
-* Encourage active development from community members and N64 FlashCart owners.
-* Support as many common mods and features as possible (flashcart dependent).
-
-
-## Flashcart specific information
+## 安装与使用
 
 ### SummerCart64
-Download the latest `sc64menu.n64` file from the [releases](https://github.com/n64brew/N64FlashcartMenu/releases/) page, then put it in the root directory of your SD card.  
-  
-> [!TIP]
-> A quick video tutorial can be found here:
->
-> [![Video tutorial](https://img.youtube.com/vi/IGX0XXf0wgo/default.jpg)](https://www.youtube.com/shorts/IGX0XXf0wgo)
 
+1. 安装 4MB Expansion Pak（推荐，安装后主机总内存为 8MB）。
+2. 将编译生成的 `sc64menu.n64` 放到 SD 卡根目录。
+3. 将所需资源放到 SD 卡对应目录：
+   - `/menu/bgm/`：MP3/FLAC 背景音乐
+   - `/menu/fonts/`：`.font64` 自定义字体
+   - `/menu/labels.db`：游戏标签/缩略图数据库
+   - `/menu/emulators/`：模拟器文件
+   - `boxart/`：本地封面图片
+4. 在菜单设置中选择背景音乐、字体和预览图选项；在 ROM 选项或菜单设置中配置 Hook 功能。
 
-### 64drive
-* Ensure the cart has the latest [firmware](https://64drive.retroactive.be/support.php) installed.
-* Download the latest `menu.bin` file from the [releases](https://github.com/n64brew/N64FlashcartMenu/releases/) page, then put it in the root directory of your SD card.
+### 64Drive
 
+将 `menu.bin` 放到 SD 卡根目录。
 
-# Contributors
-The features in this project were made possible by the [contributors](https://github.com/n64brew/N64FlashcartMenu/graphs/contributors).
+### 4MB/8MB 内存优化
 
-# License
-This project is released under the [GNU AFFERO GENERAL PUBLIC LICENSE](LICENSE.md) as compatible with all other dependent project licenses.  
-Other compatible or commercial license options may be available upon request with permissions of the original `N64FlashcartMenu` project authors / maintainers.  
-* [Mateusz Faderewski / Polprzewodnikowy](https://github.com/Polprzewodnikowy)
-* [Robin Jones / NetworkFusion](https://github.com/networkfusion)
+- 推荐安装 4MB Expansion Pak 以获得更完整的 Hook、即时存档、FreeCam 和视频播放体验。
+- 默认使用 4M 字库；背景音乐按内存大小自动选择 MP3/FLAC 解码缓冲区。
+- 浏览器预览图最多缓存 3 张并限制每帧解码预算。
+- 视频播放前释放数据库缓存、播放后自动恢复，降低 4MB 主机内存不足风险。
 
-# Open source software and licenses used
-## Libraries
-* [libdragon](https://github.com/n64brew/libdragon/tree/preview) - [UNLICENSE License](https://github.com/n64brew/libdragon/blob/preview/LICENSE.md)
-* [libspng](https://github.com/randy408/libspng) - [BSD 2-Clause License](https://github.com/randy408/libspng/blob/master/LICENSE)
-* [TJpgDec](https://elm-chan.org/fsw/tjpgd/) - [ChaN permissive license](https://elm-chan.org/fsw/tjpgd/en/appnote.html)
-* [minimp3](https://github.com/lieff/minimp3) - [CC0 1.0 Universal](https://github.com/lieff/minimp3/blob/master/LICENSE)
-* [miniz](https://github.com/richgel999/miniz) - [MIT License](https://github.com/richgel999/miniz/blob/master/LICENSE)
-* [dr_flac](https://github.com/mackron/dr_libs) - [MIT License](https://github.com/mackron/dr_libs/blob/master/LICENSE)
+## 构建
 
-## Sounds
-See [License](https://pixabay.com/en/service/license-summary/) for the following sounds:
-* [Cursor sound](https://pixabay.com/en/sound-effects/click-buttons-ui-menu-sounds-effects-button-7-203601/) by Skyscraper_seven (Free to use)
-* [Actions (Enter, Back) sound](https://pixabay.com/en/sound-effects/menu-button-user-interface-pack-190041/) by Liecio (Free to use)
-* [Error sound](https://pixabay.com/en/sound-effects/error-call-to-attention-129258/) by Universfield (Free to use)
+在 libdragon 开发容器中执行：
 
-See [License](https://creativecommons.org/licenses/by/4.0/) for the following sounds:
-* [Flying Dreams](https://www.playonloop.com/2017-music-loops/flying-dreams/) POL-flying-dreams-short
-* [Warm Waves](https://www.playonloop.com/2011-music-loops/warm-waves/) POL-warm-waves-short
-* [Blue Horizon](https://www.playonloop.com/2010-music-loops/blue-horizon/) by PlayOnLoop.com - POL-blue-horizon-short
-* [White Stones](https://www.playonloop.com/2010-music-loops/white-stones/) by PlayOnLoop.com - POL-white-stones-short
+```bash
+make clean
+make -j4 all
+```
 
-## Emulators
-* [neon64v2](https://github.com/hcs64/neon64v2) by *hcs64* - [ISC License](https://github.com/hcs64/neon64v2/blob/master/LICENSE.txt)
-* [sodium64](https://github.com/Hydr8gon/sodium64) by *Hydr8gon* - [GPL-3.0 License](https://github.com/Hydr8gon/sodium64/blob/master/LICENSE)
-* [gb64](https://github.com/lambertjamesd/gb64) by *lambertjamesd* - [MIT License](https://github.com/lambertjamesd/gb64/blob/master/LICENSE)
-* [smsPlus64](https://github.com/fhoedemakers/smsplus64) by *fhoedmakers* - [GPL-3.0 License](https://github.com/fhoedemakers/smsplus64/blob/main/LICENSE)
-* [Press-F-Ultra](https://github.com/celerizer/Press-F-Ultra) by *celerizer* - [MIT License](https://github.com/celerizer/Press-F-Ultra/blob/master/LICENSE)
+生成文件位于 `output/`：
 
-## Fonts
-* [Firple](https://github.com/negset/Firple) by *negset* - (SIL Open Font License 1.1)
+- `sc64menu.n64`（SummerCart64）
+- `menu.bin`（64Drive）
+- `N64FlashcartMenu.n64`、`OS64.v64`、`OS64P.v64`
+
+## 来源与许可
+
+- 上游项目：[n64brew/N64FlashcartMenu](https://github.com/n64brew/N64FlashcartMenu)
+- Hook/即时存档功能来源：[john-steinmeyer/sc64-savestates](https://github.com/john-steinmeyer/sc64-savestates)
+- 本分支仓库：[chiname915/N64FlashcartMenu](https://github.com/chiname915/N64FlashcartMenu)
+
+本项目采用 [GNU Affero General Public License v3.0](LICENSE.md)。上游作者与贡献者信息见 [N64FlashcartMenu](https://github.com/n64brew/N64FlashcartMenu)。

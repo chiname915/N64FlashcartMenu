@@ -10,7 +10,7 @@ Files are made available:
 
 - **New Features**
 	- 已整合上游最新主分支功能，包括 ROM 补丁（IPS/BPS/UPS/APS/xDelta）、USB 文件管理命令、SD 卡低空间警告、Datel 金手指改进、无烧录卡时 Flashcart Info 崩溃修复等。
-	- **Hook 游戏内功能**
+	- **Hook 游戏内功能（采用 [john-steinmeyer/sc64-savestates](https://github.com/john-steinmeyer/sc64-savestates)）**
 		- 即时存档：支持游戏内保存/读取存档、带缩略图的槽位面板，槽位数量随 SD 卡空间扩展；64MB 游戏支持直接读写 SD 卡存档；支持挂起/恢复游戏。
 		- 截屏：可通过自定义快捷键将当前游戏画面保存为 PNG 到 SD 卡。
 		- 慢动作与逐帧：支持游戏内慢动作、暂停和逐帧步进。

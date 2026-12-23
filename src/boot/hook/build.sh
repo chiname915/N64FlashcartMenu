@@ -377,3 +377,7 @@ with open("hook_blob.h", "w", encoding="utf-8", newline="\n") as f:
     f.write("#endif\n")
 print("已生成 hook_blob.c / hook_blob.h")
 EOF
+
+# 菜单 Makefile 编译的是 src/boot/ 下的生成文件；保留本目录副本，同时同步到菜单实际引用的位置。
+cp hook_blob.c ../hook_blob.c
+cp hook_blob.h ../hook_blob.h

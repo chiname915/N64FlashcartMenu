@@ -17,4 +17,10 @@ void mp2_audio_start(mp2_audio_t *audio, int channel);
 /** 停止播放（保留对象，可再次 start）。 */
 void mp2_audio_stop(mp2_audio_t *audio);
 
+/** 返回当前音频时钟（秒）；音轨未播放时返回负值。 */
+double mp2_audio_get_time(mp2_audio_t *audio);
+
+/** 将正在播放的音轨定位到指定时间（秒）。 */
+void mp2_audio_seek_time(mp2_audio_t *audio, double time_sec);
+
 #endif /* MP2_AUDIO_H__ */

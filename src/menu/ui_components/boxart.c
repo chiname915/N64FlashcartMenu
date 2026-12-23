@@ -10,6 +10,7 @@
 
 #include "../ui_components.h"
 #include "../path.h"
+#include "../jpeg_decoder.h"
 #include "../png_decoder.h"
 #include "../rom_info.h"
 #include "constants.h"
@@ -174,6 +175,7 @@ void ui_components_boxart_free(component_boxart_t *b) {
     if (b) {
         if (b->state == BOXART_STATE_LOADING) {
             png_decoder_abort();
+            jpeg_decoder_abort();
         }
         if (b->image) {
             // Wait for any queued RDP draw commands referencing this surface (e.g. from
@@ -241,11 +243,11 @@ void ui_components_boxart_draw_bottom_center(surface_t *img, int center_x, int o
     int x = center_x - BOXART_WIDTH_MAX / 2;
     int y = bottom_y - scaled_height;
 
-    rdpq_mode_push();
+    //rdpq_mode_push();
     rdpq_set_mode_copy(false);
     rdpq_tex_blit(img, x, y, &(rdpq_blitparms_t) {
         .scale_x = scale,
         .scale_y = scale,
     });
-    rdpq_mode_pop();
+    //rdpq_mode_pop();
 }

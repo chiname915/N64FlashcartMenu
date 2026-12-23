@@ -361,8 +361,11 @@ void menu_run (boot_params_t *boot_params) {
 
         sound_poll();
 
-        png_decoder_poll();
-        jpeg_decoder_poll();
+        // 每次实际渲染帧最多推进一次图片解码，避免等待显示缓冲时空转消耗 CPU。
+        if (display != NULL) {
+            png_decoder_poll();
+            jpeg_decoder_poll();
+        }
 
         usb_comm_poll(menu);
     }

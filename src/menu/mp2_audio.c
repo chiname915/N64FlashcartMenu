@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "mp2_audio.h"
 
@@ -112,12 +113,6 @@ static void mp2_audio_load_cb(plm_buffer_t *buf, void *user) {
         return;
     }
 
-    if (plm_demux_has_ended(audio->demux)) {
-        mp2_signal_end(buf);
-        audio->audio_eof = true;
-        return;
-    }
-
     plm_packet_t *packet;
     while ((packet = plm_demux_decode(audio->demux)) != NULL) {
         if (packet->type == MP2_AUDIO_PACKET_TYPE && packet->length > 0) {
@@ -170,7 +165,7 @@ static bool mp2_decode_next_frame(mp2_audio_t *audio) {
             audio->pcm_offset = 0;
             return true;
         }
-        if (!audio->demux || plm_demux_has_ended(audio->demux)) {
+        if (!audio->demux || audio->audio_eof) {
             return false;
         }
     }
@@ -180,10 +175,28 @@ static bool mp2_decode_next_frame(mp2_audio_t *audio) {
 static void mp2_wave_read(void *ctx, samplebuffer_t *sbuf,
     int wpos, int wlen, bool seeking) {
     mp2_audio_t *audio = (mp2_audio_t *)ctx;
-    (void)wpos;
 
     if (seeking) {
+        /* The mixer can request arbitrary sample positions. Restart the PS
+         * demuxer and discard decoded MP2 frames until that point. */
         mp2_rewind(audio);
+        int remaining = wpos > 0 ? wpos : 0;
+        while (remaining > 0) {
+            if (!mp2_decode_next_frame(audio)) {
+                audio->pcm_frames = 0;
+                audio->pcm_offset = 0;
+                break;
+            }
+
+            int take = (remaining < audio->pcm_frames)
+                ? remaining : audio->pcm_frames;
+            audio->pcm_offset = take;
+            remaining -= take;
+            if (audio->pcm_offset >= audio->pcm_frames) {
+                audio->pcm_frames = 0;
+                audio->pcm_offset = 0;
+            }
+        }
     }
 
     while (wlen > 0) {
@@ -291,6 +304,22 @@ void mp2_audio_stop(mp2_audio_t *audio) {
     if (!audio || !audio->started) return;
     audio->started = false;
     mixer_ch_stop(audio->mixer_channel);
+}
+
+double mp2_audio_get_time(mp2_audio_t *audio) {
+    if (!audio || !audio->started || audio->samplerate == 0 ||
+        !mixer_ch_playing(audio->mixer_channel)) {
+        return -1.0;
+    }
+    return mixer_ch_get_pos(audio->mixer_channel) / (double)audio->samplerate;
+}
+
+void mp2_audio_seek_time(mp2_audio_t *audio, double time_sec) {
+    if (!audio || !audio->started || !audio->samplerate || !isfinite(time_sec)) {
+        return;
+    }
+    if (time_sec < 0.0) time_sec = 0.0;
+    mixer_ch_set_pos(audio->mixer_channel, time_sec * (double)audio->samplerate);
 }
 
 void mp2_audio_close(mp2_audio_t *audio) {

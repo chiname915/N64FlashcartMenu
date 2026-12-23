@@ -458,6 +458,7 @@ static void load(menu_t *menu) {
 
 static void deinit(void) {
     ui_components_boxart_free(boxart);
+    boxart = NULL;
 }
 
 /* =========================

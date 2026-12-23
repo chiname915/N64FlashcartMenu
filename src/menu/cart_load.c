@@ -5,6 +5,7 @@
  */
 
 #include <string.h>
+#include <stdio.h>
 #include <libdragon.h>
 #include <miniz.h>
 #include "cart_load.h"
@@ -22,6 +23,123 @@
 #ifndef EMU_CONFIG
 #define EMU_CONFIG              "/menu/emulators.ini"
 #endif
+
+#define SNES_COPIER_HEADER_SIZE 0x200
+#define SNES_HEADER_LENGTH      0x40
+
+static bool snes_header_valid_at (FILE *f, uint32_t offset) {
+    uint8_t header[SNES_HEADER_LENGTH];
+    if (fseek(f, (long)offset, SEEK_SET) != 0) {
+        return false;
+    }
+    if (fread(header, 1, sizeof(header), f) != sizeof(header)) {
+        return false;
+    }
+
+    uint16_t complement =
+        (uint16_t)header[0x1C] | ((uint16_t)header[0x1D] << 8);
+    uint16_t checksum =
+        (uint16_t)header[0x1E] | ((uint16_t)header[0x1F] << 8);
+    if (((complement ^ checksum) & 0xFFFFu) == 0xFFFFu) {
+        return true;
+    }
+
+    uint8_t map_mode = header[0x15];
+    uint8_t map_high = map_mode & 0xF0;
+    uint8_t map_low = map_mode & 0x0F;
+    if ((map_high != 0x20 && map_high != 0x30) || map_low > 3) {
+        return false;
+    }
+    uint8_t rom_size = header[0x17];
+    if (rom_size < 5 || rom_size > 13) {
+        return false;
+    }
+    uint16_t reset_vector =
+        (uint16_t)header[0x3C] | ((uint16_t)header[0x3D] << 8);
+    return reset_vector >= 0x8000 && reset_vector < 0xFFFF;
+}
+
+static uint32_t snes_rom_file_offset (char *path) {
+    uint32_t offset = 0;
+    bool found = false;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        if (snes_header_valid_at(f, 0x7FC0) ||
+            snes_header_valid_at(f, 0xFFC0)) {
+            offset = 0;
+            found = true;
+        } else if (snes_header_valid_at(f, 0x7FC0 + SNES_COPIER_HEADER_SIZE) ||
+                   snes_header_valid_at(f, 0xFFC0 + SNES_COPIER_HEADER_SIZE)) {
+            offset = SNES_COPIER_HEADER_SIZE;
+            found = true;
+        }
+        fclose(f);
+    }
+
+    if (!found) {
+        int64_t file_size = file_get_size(path);
+        if (file_size > SNES_COPIER_HEADER_SIZE &&
+            ((uint64_t)file_size & 0x7FFFu) == SNES_COPIER_HEADER_SIZE) {
+            offset = SNES_COPIER_HEADER_SIZE;
+        }
+    }
+    return offset;
+}
+
+static bool snes_wiped_lorom_header_patch (
+    char *path,
+    uint32_t file_offset,
+    int64_t file_size,
+    uint8_t *patch
+) {
+    if (file_size <= (int64_t)file_offset + 0x8000) {
+        return false;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+
+    bool ok = false;
+    if (fseek(f, (long)(file_offset + 0x7FC0), SEEK_SET) == 0 &&
+        fread(patch, 1, SNES_HEADER_LENGTH, f) == SNES_HEADER_LENGTH) {
+        uint16_t complement =
+            (uint16_t)patch[0x1C] | ((uint16_t)patch[0x1D] << 8);
+        uint16_t checksum =
+            (uint16_t)patch[0x1E] | ((uint16_t)patch[0x1F] << 8);
+        uint16_t reset_vector =
+            (uint16_t)patch[0x3C] | ((uint16_t)patch[0x3D] << 8);
+
+        if (patch[0x15] == 0 && patch[0x17] == 0 &&
+            complement == 0 && checksum == 0 &&
+            reset_vector >= 0x8000 && reset_vector < 0xFFFF) {
+            uint8_t code[4];
+            uint32_t target = file_offset + (reset_vector & 0x7FFFu);
+            if (fseek(f, (long)target, SEEK_SET) == 0 &&
+                fread(code, 1, sizeof(code), f) == sizeof(code) &&
+                code[0] != 0x00 && code[0] != 0xFF) {
+                uint32_t rom_size = (uint32_t)(file_size - file_offset);
+                uint32_t size_exp = 0;
+                while (rom_size >>= 1) {
+                    size_exp++;
+                }
+                size_exp = (size_exp > 10) ? size_exp - 10 : 5;
+                if (size_exp < 5) size_exp = 5;
+                if (size_exp > 13) size_exp = 13;
+
+                patch[0x15] = 0x20;   // LoROM
+                patch[0x17] = (uint8_t)size_exp;
+                patch[0x1C] = 0x00;   // checksum complement
+                patch[0x1D] = 0x00;
+                patch[0x1E] = 0xFF;   // checksum
+                patch[0x1F] = 0xFF;
+                ok = true;
+            }
+        }
+    }
+    fclose(f);
+    return ok;
+}
 
 /**
  * @brief 检查 64DD 是否已连接。
@@ -390,10 +508,19 @@ cart_load_err_t cart_load_emulator (menu_t *menu, cart_load_emu_type_t emu_type,
 
     path = path_clone_push(menu->browser.directory, menu->browser.entry->name);
 
+    bool patch_snes_header = false;
+    uint8_t snes_header_patch[SNES_HEADER_LENGTH];
+
     switch (emu_type) {
         case CART_LOAD_EMU_TYPE_SNES:
             // NOTE: 模拟器期望上传时移除 ROM 的头部。
-            emulated_file_offset = ((file_get_size(path_get(path)) & 0x3FF) == 0x200) ? 0x200 : 0;
+            emulated_file_offset = snes_rom_file_offset(path_get(path));
+            patch_snes_header = snes_wiped_lorom_header_patch(
+                path_get(path),
+                emulated_file_offset,
+                file_get_size(path_get(path)),
+                snes_header_patch
+            );
             break;
         default:
             break;
@@ -403,6 +530,14 @@ cart_load_err_t cart_load_emulator (menu_t *menu, cart_load_emu_type_t emu_type,
     if (menu->flashcart_err != FLASHCART_OK) {
         path_free(path);
         return CART_LOAD_ERR_EMU_ROM_LOAD_FAIL;
+    }
+
+    if (patch_snes_header) {
+        flashcart_overwrite_rom(
+            emulated_rom_offset + 0x7FC0,
+            snes_header_patch,
+            sizeof(snes_header_patch)
+        );
     }
 
     path_ext_replace(path, "sav");

@@ -148,7 +148,13 @@ static png_err_t png_decoder_setup (int max_width, int max_height) {
 }
 
 png_err_t png_decoder_start (char *path, int max_width, int max_height, png_callback_t *callback, void *callback_data) {
-    if (decoder != NULL) return PNG_ERR_BUSY;
+    if (decoder != NULL) {
+        //return PNG_ERR_BUSY;
+        if (decoder->callback) {//通知结束当前
+            decoder->callback(PNG_ERR_ABORTED, NULL, decoder->callback_data);
+        }
+        png_decoder_deinit(true);
+    }
 
     decoder = calloc(1, sizeof(png_decoder_t));
     if (decoder == NULL) return PNG_ERR_OUT_OF_MEM;
@@ -273,7 +279,7 @@ void png_decoder_poll (void) {
     }
     uint32_t t0 = get_ticks();
     // 背景音乐解码同样在 CPU 上运行；播放时给图片解码更小的每帧预算，避免列表操作掉帧。
-    uint32_t budget_ms = sound_bgm_is_active() ? 3u : 9u;
+    uint32_t budget_ms = sound_bgm_is_active() ? 2u : 9u;
     while (png_decoder_row()) {
         if (TICKS_DISTANCE(t0, get_ticks()) > TICKS_FROM_MS(budget_ms)) {
             break;

@@ -82,6 +82,9 @@ void plm_video_set_time(plm_video_t *self, double time);
 void plm_video_rewind(plm_video_t *self);
 plm_frame_t *plm_video_decode(plm_video_t *self);
 
+/* libdragon 内置 MPEG-1 解码器的 RSP 叠加层初始化（mpeg1.c 中定义）。 */
+void rsp_mpeg1_init(void);
+
 /* libdragon 的 video_t / video_codec_t 内部布局（与 video_internal.h 一致）。 */
 typedef struct {
     video_info_t info;
@@ -202,6 +205,9 @@ static bool mpegps_detect_ps(FILE *f, bool ext_hint) {
 
 static video_t *mpegps_open(const char *fn, const video_parms_t *parms) {
     if (!fn) return NULL;
+
+    /* 自定义 PS/基本流解码路径也必须注册 RSP MPEG-1 叠加层。 */
+    rsp_mpeg1_init();
 
     FILE *f = fopen(fn, "rb");
     if (!f) return NULL;

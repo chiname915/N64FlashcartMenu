@@ -17,6 +17,7 @@
 #include "utils/fs.h"
 #include "views.h"
 #include "../fonts.h"
+#include "../png_decoder.h"
 #include "../ui_components/constants.h"
 #include "../../boot/hook_blob.h"
 #include "../../boot/hook/ss_font_cn.h"
@@ -1107,8 +1108,13 @@ static bool show_autoload_message = false;          // SC64SS：“Set ROM to au
 static surface_t *preview_image = NULL;
 static component_boxart_t *preview_decoder = NULL;
 static bool preview_decoder_local = false;
+static bool preview_decoder_screenshot = false;
+static bool preview_image_is_screenshot = false;
+static bool preview_init_pending = false;
 static char *rom_filename = NULL;
 static char gameinfo_signature[9];
+static uint32_t preview_label_id;
+static bool preview_label_id_valid = false;
 
 static char *convert_error_message (rom_err_t err) {
     switch (err) {
@@ -1509,19 +1515,19 @@ static void add_favorite (menu_t *menu, void *arg) {
 
 static void free_preview_image(void) {
     if (preview_image) {
-        rspq_wait();
         surface_free(preview_image);
         free(preview_image);
         preview_image = NULL;
     }
+    preview_image_is_screenshot = false;
 }
 
 static void free_preview_decoder(void) {
-    if (preview_decoder) {
-        ui_components_boxart_free(preview_decoder);
-        preview_decoder = NULL;
-    }
+    component_boxart_t *decoder = preview_decoder;
+    preview_decoder = NULL;
     preview_decoder_local = false;
+    preview_decoder_screenshot = false;
+    if (decoder) ui_components_boxart_free(decoder);
 }
 
 static void clear_preview(void) {
@@ -1531,13 +1537,11 @@ static void clear_preview(void) {
 
 static bool load_label_preview(menu_t *menu) {
     free_preview_image();
-    if (!menu->settings.preview_enabled || !menu->load.rom_path || !labels_db_available()) {
+    if (!menu->settings.preview_enabled || !menu->load.rom_path ||
+        !labels_db_available() || !preview_label_id_valid) {
         return false;
     }
-    uint32_t id;
-    if (!labels_db_rom_id(path_get(menu->load.rom_path), &id)) {
-        return false;
-    }
+    uint32_t id = preview_label_id;
     surface_t *image = calloc(1, sizeof(*image));
     if (!image) return false;
     if (!labels_db_load(id, image)) {
@@ -1545,11 +1549,12 @@ static bool load_label_preview(menu_t *menu) {
         return false;
     }
     preview_image = image;
+    preview_image_is_screenshot = false;
     return true;
 }
 
-static void start_default_preview(menu_t *menu) {
-    if (!menu->load.rom_path) return;
+static bool start_default_preview(menu_t *menu) {
+    if (!menu->load.rom_path) return false;
     preview_decoder = ui_components_boxart_init(
         menu->storage_prefix,
         menu->load.rom_info.game_code,
@@ -1557,42 +1562,153 @@ static void start_default_preview(menu_t *menu) {
         IMAGE_BOXART_FRONT
     );
     preview_decoder_local = false;
+    preview_decoder_screenshot = false;
+    return preview_decoder != NULL;
+}
+
+static path_t *load_latest_screenshot_path(menu_t *menu) {
+    if (!menu || !menu->storage_prefix || !menu->load.rom_path) return NULL;
+
+    const char *rom_name = path_last_get(menu->load.rom_path);
+    const char *dot = strrchr(rom_name, '.');
+    size_t owner_len = dot ? (size_t)(dot - rom_name) : strlen(rom_name);
+    char owner[80];
+    if (owner_len >= sizeof(owner)) owner_len = sizeof(owner) - 1u;
+    memcpy(owner, rom_name, owner_len);
+    owner[owner_len] = '\0';
+    for (char *p = owner; *p; p++) {
+        if (strchr("\\/:*?\"<>|\r\n", *p)) *p = '_';
+    }
+    if (!owner[0]) return NULL;
+
+    path_t *dir = path_init(menu->storage_prefix, "/screenshots");
+    if (!dir) return NULL;
+    path_push(dir, owner);
+    if (!directory_exists(path_get(dir))) {
+        path_free(dir);
+        return NULL;
+    }
+
+    char newest[256] = {0};
+    dir_t item;
+    int result = dir_findfirst(path_get(dir), &item);
+    while (result == 0) {
+        const char *ext = file_get_extension(item.d_name);
+        if ((item.d_type == DT_REG) && ext && (strcasecmp(ext, "png") == 0) &&
+            (strlen(item.d_name) > owner_len) &&
+            (strncasecmp(item.d_name, owner, owner_len) == 0) && (item.d_name[owner_len] == ' ') &&
+            (!newest[0] || (strcmp(item.d_name, newest) > 0))) {
+            snprintf(newest, sizeof(newest), "%s", item.d_name);
+        }
+        result = dir_findnext(path_get(dir), &item);
+    }
+
+    if (!newest[0]) {
+        path_free(dir);
+        return NULL;
+    }
+    path_push(dir, newest);
+    return dir;
+}
+
+static void screenshot_preview_callback(png_err_t err, surface_t *image, void *callback_data) {
+    component_boxart_t *decoder = (component_boxart_t *)callback_data;
+    if (preview_decoder != decoder) {
+        if (image) {
+            surface_free(image);
+            free(image);
+        }
+        return;
+    }
+
+    if ((err == PNG_OK) && image) {
+        decoder->image = image;
+        decoder->state = BOXART_STATE_COMPLETED;
+    } else {
+        if (image) {
+            surface_free(image);
+            free(image);
+        }
+        decoder->state = (err == PNG_ERR_ABORTED) ? BOXART_STATE_ABORTED : BOXART_STATE_FAILED;
+    }
+}
+
+static bool start_screenshot_preview(menu_t *menu) {
+    path_t *path = load_latest_screenshot_path(menu);
+    if (!path) return false;
+
+    component_boxart_t *decoder = calloc(1, sizeof(*decoder));
+    if (!decoder) {
+        path_free(path);
+        return false;
+    }
+    decoder->state = BOXART_STATE_LOADING;
+    preview_decoder = decoder;
+    preview_decoder_local = false;
+    preview_decoder_screenshot = true;
+    png_err_t err = png_decoder_start(
+        path_get(path), BOXART_WIDTH_MAX, BOXART_HEIGHT_MAX,
+        screenshot_preview_callback, decoder);
+    path_free(path);
+    if (err == PNG_OK) return true;
+
+    preview_decoder = NULL;
+    preview_decoder_screenshot = false;
+    free(decoder);
+    return false;
+}
+
+static bool load_label_or_screenshot_preview(menu_t *menu) {
+    if (load_label_preview(menu)) return true;
+    return menu->settings.preview_enabled && start_screenshot_preview(menu);
+}
+
+static void load_gameinfo_signature(menu_t *menu) {
+    gameinfo_signature[0] = '\0';
+    preview_label_id_valid = false;
+    if (!menu->load.rom_path) return;
+    if (!labels_db_rom_id(path_get(menu->load.rom_path), &preview_label_id)) return;
+    preview_label_id_valid = true;
+    snprintf(gameinfo_signature, sizeof(gameinfo_signature), "%08lX",
+             (unsigned long)preview_label_id);
 }
 
 static void load_initial_preview(menu_t *menu) {
     clear_preview();
 
-    if (menu->settings.preview_enabled && menu->load.rom_path) {
-        preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
-        if (preview_decoder) {
-            preview_decoder_local = true;
-            return;
-        }
-        if (load_label_preview(menu)) {
-            return;
+    if (menu->load.rom_path) {
+        if (menu->settings.preview_enabled) {
+            preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
+            if (preview_decoder) {
+                preview_decoder_local = true;
+                preview_decoder_screenshot = false;
+                return;
+            }
+            if (start_default_preview(menu)) return;
+            load_label_or_screenshot_preview(menu);
+        } else {
+            start_default_preview(menu);
         }
     }
-
-    start_default_preview(menu);
 }
 
 static void refresh_preview(menu_t *menu) {
     if (!preview_decoder) return;
 
     if (preview_decoder->state == BOXART_STATE_COMPLETED) {
+        bool was_local = preview_decoder_local;
+        bool was_screenshot = preview_decoder_screenshot;
         if (preview_decoder->image) {
             free_preview_image();
             preview_image = preview_decoder->image;
             preview_decoder->image = NULL;
+            preview_image_is_screenshot = was_screenshot;
         }
-        bool was_local = preview_decoder_local;
-        ui_components_boxart_free(preview_decoder);
-        preview_decoder = NULL;
-        preview_decoder_local = false;
+        free_preview_decoder();
         if (!preview_image && was_local) {
-            if (!load_label_preview(menu)) {
-                start_default_preview(menu);
-            }
+            if (!start_default_preview(menu)) load_label_or_screenshot_preview(menu);
+        } else if (!preview_image && !was_screenshot) {
+            load_label_or_screenshot_preview(menu);
         }
         return;
     }
@@ -1603,13 +1719,12 @@ static void refresh_preview(menu_t *menu) {
     }
 
     bool was_local = preview_decoder_local;
-    ui_components_boxart_free(preview_decoder);
-    preview_decoder = NULL;
-    preview_decoder_local = false;
+    bool was_screenshot = preview_decoder_screenshot;
+    free_preview_decoder();
     if (was_local) {
-        if (!load_label_preview(menu)) {
-            start_default_preview(menu);
-        }
+        if (!start_default_preview(menu)) load_label_or_screenshot_preview(menu);
+    } else if (!was_screenshot) {
+        load_label_or_screenshot_preview(menu);
     }
 }
 
@@ -2029,7 +2144,32 @@ static void draw (menu_t *menu, surface_t *d) {
             "L｜Z：额外信息\nR：高级选项\n"
         );
 
-        if (preview_image != NULL) {
+
+        if (preview_image && preview_image_is_screenshot) {
+            ui_components_box_draw(
+                BOXART_X - 2, BOXART_Y - 2,
+                BOXART_X + BOXART_WIDTH + 2, BOXART_Y + BOXART_HEIGHT + 2,
+                RGBA32(0x00, 0x00, 0x00, 0xC0)
+            );
+            ui_components_border_draw(
+                BOXART_X - 2, BOXART_Y - 2,
+                BOXART_X + BOXART_WIDTH + 2, BOXART_Y + BOXART_HEIGHT + 2
+            );
+
+            float scale = (float)BOXART_WIDTH_MAX / preview_image->width;
+            int scaled_height = (int)(preview_image->height * scale + 0.5f);
+            int center_x = BOXART_X + BOXART_WIDTH / 2;
+            int bottom_y = BOXART_Y + BOXART_HEIGHT;
+            int x = center_x - BOXART_WIDTH_MAX / 2;
+            int y = bottom_y - scaled_height;
+            rdpq_mode_push();
+            rdpq_set_mode_copy(false);
+            rdpq_tex_blit(preview_image, x, y, &(rdpq_blitparms_t) {
+                .scale_x = scale,
+                .scale_y = scale,
+            });
+            rdpq_mode_pop();
+        } else if (preview_image != NULL) {
             ui_components_boxart_draw_bottom_center(
                 preview_image,
                 BOXART_X + BOXART_WIDTH / 2,
@@ -2793,6 +2933,8 @@ static void load (menu_t *menu) {
 }
 
 static void deinit (void) {
+    preview_init_pending = false;
+    png_decoder_abort();
     clear_preview();
 }
 
@@ -2819,6 +2961,9 @@ void view_load_rom_preset (menu_t *menu, path_t *path) {
 }
 
 void view_load_rom_init (menu_t *menu) {
+    preview_init_pending = false;
+    gameinfo_signature[0] = '\0';
+    preview_label_id_valid = false;
     if (usb_preset) {
         usb_preset = false;                 // SC64SS：路径已经是视图自己的了
         rom_filename = path_last_get(menu->load.rom_path);
@@ -2871,13 +3016,6 @@ void view_load_rom_init (menu_t *menu) {
         return;
     }
 
-    gameinfo_signature[0] = '\0';
-    uint32_t signature_id;
-    if (labels_db_rom_id(path_get(menu->load.rom_path), &signature_id)) {
-        snprintf(gameinfo_signature, sizeof(gameinfo_signature), "%08lX",
-                 (unsigned long)signature_id);
-    }
-
     if (!is_memory_expanded()) {
         menu->load.rom_info.settings.cheats_enabled = false;
         menu->load.rom_info.settings.savestates_enabled = false;
@@ -2899,7 +3037,7 @@ void view_load_rom_init (menu_t *menu) {
     // 详情界面都会设置封面图和选项菜单。
     if (!menu->load_pending.rom_file) {
 #endif
-        load_initial_preview(menu);
+        preview_init_pending = true;
         ui_components_context_menu_init(&options_context_menu);
         if (options_reopen) {   // SC64SS：从选项菜单打开的页面返回：再次显示菜单并定位到该行
             options_reopen = false;
@@ -2916,6 +3054,18 @@ void view_load_rom_display (menu_t *menu, surface_t *display) {
     process(menu);
 
     draw(menu, display);
+
+    // 首次绘制 ROM 详情页后，再初始化预览图和 labels.db 读取。
+    if (preview_init_pending) {
+        preview_init_pending = false;
+        if (menu->next_mode == MENU_MODE_LOAD_ROM && !menu->load_pending.rom_file) {
+            debugf("Load ROM: reading label signature from ROM data\n");
+            load_gameinfo_signature(menu);
+            debugf("Load ROM: initializing box-art preview\n");
+            load_initial_preview(menu);
+            debugf("Load ROM: preview initialization complete\n");
+        }
+    }
 
     if (menu->load_pending.rom_file) {
         menu->load_pending.rom_file = false;

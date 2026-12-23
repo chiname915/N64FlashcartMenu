@@ -30,10 +30,7 @@
 
 #define SEEK_PREDECODE_FRAMES   (5)
 #define FLAC_READ_FRAMES       (1152)  /* 每次 wave_read 迭代的采样数 */
-#define MP3_BUFFER_SIZE_4MB     (64 * 1024)
-#define MP3_BUFFER_SIZE_8MB     (256 * 1024)
-#define FLAC_IO_BUFFER_SIZE_4MB (32 * 1024)
-#define FLAC_IO_BUFFER_SIZE_8MB (128 * 1024)
+#define FLAC_IO_BUFFER_SIZE     (8 * 1024)
 
 
 typedef enum {
@@ -66,8 +63,7 @@ typedef struct {
 
     /* MP3 专用 */
     size_t data_start;
-    uint8_t *buffer;
-    size_t buffer_size;
+    uint8_t buffer[16 * 1024];
     uint8_t *buffer_ptr;
     size_t buffer_left;
     mp3dec_t dec;
@@ -87,8 +83,6 @@ typedef struct {
 typedef struct {
     audio_track_t current;
     waveform_t wave;
-    /* 复用解码缓冲区，避免每次 wave_read 都在栈上构造并初始化大数组。 */
-    int16_t pcm_buf[MINIMP3_MAX_SAMPLES_PER_FRAME];
 } mp3player_t;
 
 static mp3player_t *p = NULL;
@@ -215,7 +209,7 @@ static void mp3_fill_buffer (audio_track_t *t) {
     }
     t->buffer_ptr = t->buffer;
 
-    t->buffer_left += fread(t->buffer + t->buffer_left, 1, t->buffer_size - t->buffer_left, t->f);
+    t->buffer_left += fread(t->buffer + t->buffer_left, 1, sizeof(t->buffer) - t->buffer_left, t->f);
 }
 
 static void mp3_calculate_duration (audio_track_t *t, int samples) {
@@ -266,9 +260,6 @@ static void track_unload (audio_track_t *t) {
             t->f = NULL;
         }
     }
-    free(t->buffer);
-    t->buffer = NULL;
-    t->buffer_size = 0;
     free(t->filebuf);
     t->filebuf = NULL;
     free(t->metadata.cover_art_data);
@@ -406,25 +397,13 @@ static audioplayer_err_t track_load (audio_track_t *t, char *path, int id3_flags
     }
 
     /* FLAC 受益于缓冲 I/O，因为 dr_flac 在扫描寻址表时会进行
-     * 多次小读取。MP3 自行管理读取缓冲区。
-     * 8MB 扩展内存主机使用更大的缓冲区，减少 SD 卡往返次数。 */
-    const bool expanded = is_memory_expanded();
+     * 多次小读取。MP3 自行管理读取缓冲区。 */
     if (t->format == AUDIO_FORMAT_FLAC) {
-        size_t flac_buf_size = expanded
-            ? FLAC_IO_BUFFER_SIZE_8MB : FLAC_IO_BUFFER_SIZE_4MB;
-        t->filebuf = malloc(flac_buf_size);
+        t->filebuf = malloc(FLAC_IO_BUFFER_SIZE);
         if (t->filebuf) {
-            setvbuf(t->f, t->filebuf, _IOFBF, flac_buf_size);
+            setvbuf(t->f, t->filebuf, _IOFBF, FLAC_IO_BUFFER_SIZE);
         }
     } else {
-        t->buffer_size = expanded
-            ? MP3_BUFFER_SIZE_8MB : MP3_BUFFER_SIZE_4MB;
-        t->buffer = malloc(t->buffer_size);
-        if (!t->buffer) {
-            fclose(t->f);
-            t->f = NULL;
-            return AUDIOPLAYER_ERR_OUT_OF_MEM;
-        }
         setbuf(t->f, NULL);
     }
 
@@ -478,9 +457,9 @@ static void mp3player_wave_read (void *ctx, samplebuffer_t *sbuf, int wpos, int 
             return;
         }
 
-        /* 复用播放器的解码缓冲区。降采样时，我们减少输出的
+        /* 固定大小的栈缓冲区。降采样时，我们减少输出的
          * 帧数，使原始读取（输出 * 降采样倍数）能放入缓冲区。 */
-        int16_t *pcm_buf = p->pcm_buf;  /* 最多 2 个声道 */
+        int16_t pcm_buf[FLAC_READ_FRAMES * 2];  /* 最多 2 个声道 */
         int max_output = FLAC_READ_FRAMES / t->downsample;
         if (max_output < 1) max_output = 1;
 
@@ -537,7 +516,7 @@ static void mp3player_wave_read (void *ctx, samplebuffer_t *sbuf, int wpos, int 
         return;
     }
 
-    int16_t *pcm_buf = p->pcm_buf;
+    int16_t pcm_buf[MINIMP3_MAX_SAMPLES_PER_FRAME];
 
     while (wlen > 0) {
         mp3_fill_buffer(t);

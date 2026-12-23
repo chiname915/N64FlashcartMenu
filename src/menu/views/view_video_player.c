@@ -34,6 +34,10 @@ static bool show_info = false;
 static menu_t *current_menu = NULL;  // 用于在回调中访问菜单
 static mp2_audio_t *embedded_audio = NULL;  // .mpg 内嵌 MP2 音轨
 
+static double embedded_audio_get_time(void *ctx) {
+    return mp2_audio_get_time((mp2_audio_t *)ctx);
+}
+
 /* =========================
    色彩空间汉化
 ========================= */
@@ -93,7 +97,10 @@ static void process(menu_t *menu) {
         float target = current_time + (menu->actions.go_left ? -seconds : seconds);
 
         if (target < 0) target = 0;
-        video_ctrl->seek_time(video_ctrl, target, false);
+        float actual = video_ctrl->seek_time(video_ctrl, target, false);
+        if (actual >= 0.0f && embedded_audio) {
+            mp2_audio_seek_time(embedded_audio, actual);
+        }
     }
 }
 
@@ -358,6 +365,7 @@ static bool read_h264_size(const char *fn, int *w, int *h) {
     uint32_t width_mbs_m1 = 0;
     uint32_t height_map_units_m1 = 0;
     uint32_t frame_mbs_only = 0;
+    uint32_t frame_cropping = 0;
     uint32_t flag = 0;
 
     if (!h264_read_bits(&br, 8, &profile_idc)) goto done;
@@ -389,10 +397,37 @@ static bool read_h264_size(const char *fn, int *w, int *h) {
     if (!h264_read_ue(&br, &height_map_units_m1)) goto done;
     if (!h264_read_bits(&br, 1, &frame_mbs_only)) goto done;
     if (!frame_mbs_only) goto done; /* 不支持隔行视频 */
+    if (!h264_read_bits(&br, 1, &flag)) goto done; /* direct_8x8_inference_flag */
+    if (!h264_read_bits(&br, 1, &frame_cropping)) goto done;
 
     if (width_mbs_m1 > 128 || height_map_units_m1 > 128) goto done;
-    *w = (int)(width_mbs_m1 + 1) * 16;
-    *h = (int)(height_map_units_m1 + 1) * 16;
+    int coded_width = (int)(width_mbs_m1 + 1) * 16;
+    int coded_height = (int)(height_map_units_m1 + 1) * 16;
+    if (coded_width <= 0 || coded_height <= 0 ||
+        coded_width > VIDEO_MAX_WIDTH || coded_height > VIDEO_MAX_HEIGHT ||
+        (coded_width % 32) != 0 || (coded_height % 16) != 0) {
+        goto done;
+    }
+
+    uint32_t crop_left = 0, crop_right = 0, crop_top = 0, crop_bottom = 0;
+    if (frame_cropping) {
+        if (!h264_read_ue(&br, &crop_left)) goto done;
+        if (!h264_read_ue(&br, &crop_right)) goto done;
+        if (!h264_read_ue(&br, &crop_top)) goto done;
+        if (!h264_read_ue(&br, &crop_bottom)) goto done;
+    }
+
+    /* Baseline/Main profile uses 4:2:0; with progressive frames, each crop
+       offset removes two luma pixels in both axes. */
+    uint64_t cropped_width = 2ull * ((uint64_t)crop_left + crop_right);
+    uint64_t cropped_height = 2ull * ((uint64_t)crop_top + crop_bottom);
+    if (cropped_width >= (uint64_t)coded_width ||
+        cropped_height >= (uint64_t)coded_height) goto done;
+    int display_width = coded_width - (int)cropped_width;
+    int display_height = coded_height - (int)cropped_height;
+    if (display_width <= 0 || display_height <= 0) goto done;
+    *w = display_width;
+    *h = display_height;
 
     if (!h264_find_nal(buf, n, 8, pps, sizeof(pps), &pps_len)) goto done;
     h264_bit_reader_t pbr = {
@@ -416,6 +451,10 @@ static bool video_size_supported(int w, int h) {
     return w > 0 && h > 0
         && w <= VIDEO_MAX_WIDTH && h <= VIDEO_MAX_HEIGHT
         && (w % 32) == 0 && (h % 16) == 0;
+}
+
+static bool video_display_size_supported(int w, int h) {
+    return w > 0 && h > 0 && w <= VIDEO_MAX_WIDTH && h <= VIDEO_MAX_HEIGHT;
 }
 
 /*
@@ -500,10 +539,13 @@ void view_video_player_init(menu_t *menu) {
     bool size_ok = is_h264
         ? read_h264_size(path_get(path), &w, &h)
         : read_mpeg1_size(path_get(path), &w, &h);
-    if (!size_ok || !video_size_supported(w, h)) {
+    bool size_supported = size_ok && (is_h264
+        ? video_display_size_supported(w, h)
+        : video_size_supported(w, h));
+    if (!size_supported) {
         path_free(path);
         if (is_h264) {
-            menu_show_error(menu, (char*)"H.264 视频规格不支持：需 352x288 以内、宽为 32 的倍数、高为 16 的倍数，且须为 Baseline/Main（无 CABAC）");
+            menu_show_error(menu, (char*)"H.264 视频规格不支持：编码尺寸需 352x288 以内、宽为 32 的倍数、高为 16 的倍数，显示尺寸需在 352x288 以内，且须为 Baseline/Main（无 CABAC）");
         } else {
             menu_show_error(menu, (char*)"视频规格不支持：需 352x288 以内，宽为 32 的倍数，高为 16 的倍数");
         }
@@ -535,7 +577,7 @@ void view_video_player_init(menu_t *menu) {
         mp2_audio_start(embedded_audio, SOUND_MP3_PLAYER_CHANNEL);
     }
 
-    fmv_play(path_get(path), &(fmv_parms_t){
+    bool playback_ok = fmv_play(path_get(path), &(fmv_parms_t){
         .loop = false,
         .osd_callback = osd_callback,
         .audio_mixer_channel = SOUND_MP3_PLAYER_CHANNEL,
@@ -543,6 +585,8 @@ void view_video_player_init(menu_t *menu) {
         .disable_display_init = true,
         .decode_ahead_pics = decode_ahead_pics,
         .disable_audio = embedded_audio != NULL,
+        .get_audio_time = embedded_audio ? embedded_audio_get_time : NULL,
+        .audio_clock_ctx = embedded_audio,
     });
 
     if (embedded_audio) {
@@ -561,8 +605,12 @@ void view_video_player_init(menu_t *menu) {
         path_free(labels_path);
     }
 
-    // 播放结束后自动返回
-    menu->next_mode = MENU_MODE_BROWSER;
+    // 播放结束后自动返回；解码器无法打开文件时显示错误。
+    if (playback_ok) {
+        menu->next_mode = MENU_MODE_BROWSER;
+    } else {
+        menu_show_error(menu, (char *)"无法打开或解码此视频文件");
+    }
 }
 
 /* =========================

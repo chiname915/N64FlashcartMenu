@@ -4962,7 +4962,7 @@ static uint32_t shot_capture(void) {
     pw_be32(w); pw_be32(h); pw_byte(8u); pw_byte(2u); pw_byte(0); pw_byte(0); pw_byte(0);   /* 8 位 RGB */
     pw_chunk_close();
     if (date) {                                        /* 用于文件名的卡带时钟 */
-        ov_stamp_text(stamp, date, time);              /* 日期格式：20YY-MM-DD HH:MM */
+        ov_stamp_text(stamp, date, time);                /* 日期格式：20YY-MM-DD HH:MM */
         uint32_t n = 0;
         while (stamp[n]) n++;
         pw_chunk_open("tEXt", 14u + n + 3u);

@@ -1658,9 +1658,9 @@ static bool start_screenshot_preview(menu_t *menu) {
     return false;
 }
 
-static bool load_label_or_screenshot_preview(menu_t *menu) {
-    if (load_label_preview(menu)) return true;
-    return menu->settings.preview_enabled && start_screenshot_preview(menu);
+static bool load_screenshot_or_label_preview(menu_t *menu) {
+    if (menu->settings.preview_enabled && start_screenshot_preview(menu)) return true;
+    return load_label_preview(menu);
 }
 
 static void load_gameinfo_signature(menu_t *menu) {
@@ -1685,7 +1685,7 @@ static void load_initial_preview(menu_t *menu) {
                 return;
             }
             if (start_default_preview(menu)) return;
-            load_label_or_screenshot_preview(menu);
+            load_screenshot_or_label_preview(menu);
         } else {
             start_default_preview(menu);
         }
@@ -1706,9 +1706,11 @@ static void refresh_preview(menu_t *menu) {
         }
         free_preview_decoder();
         if (!preview_image && was_local) {
-            if (!start_default_preview(menu)) load_label_or_screenshot_preview(menu);
+            if (!start_default_preview(menu)) load_screenshot_or_label_preview(menu);
         } else if (!preview_image && !was_screenshot) {
-            load_label_or_screenshot_preview(menu);
+            load_screenshot_or_label_preview(menu);
+        } else if (!preview_image && was_screenshot) {
+            load_label_preview(menu);
         }
         return;
     }
@@ -1722,9 +1724,11 @@ static void refresh_preview(menu_t *menu) {
     bool was_screenshot = preview_decoder_screenshot;
     free_preview_decoder();
     if (was_local) {
-        if (!start_default_preview(menu)) load_label_or_screenshot_preview(menu);
+        if (!start_default_preview(menu)) load_screenshot_or_label_preview(menu);
     } else if (!was_screenshot) {
-        load_label_or_screenshot_preview(menu);
+        load_screenshot_or_label_preview(menu);
+    } else {
+        load_label_preview(menu);
     }
 }
 
@@ -1774,11 +1778,11 @@ static component_context_menu_t set_tv_type_context_menu = {
 
 // SC64SS：Hook 总开关及其子功能。按 A 直接切换开关状态，
 // 关闭总开关只是启动时不启用它们，各子开关的设置仍保留。
-static char hook_master_text[48] = "Hook 总开关";
-static char hook_savestates_text[48] = "即时存档";
-static char hook_vpak_text[48] = "虚拟手柄记忆卡";
-static char hook_screenshots_text[48] = "截图";
-static char hook_speed_text[48] = "慢动作";
+static char hook_master_text[sizeof("Hook 总开关（开启）")] = "Hook 总开关";
+static char hook_savestates_text[sizeof("即时存档（开启）")] = "即时存档";
+static char hook_vpak_text[sizeof("虚拟手柄记忆卡（开启）")] = "虚拟手柄记忆卡";
+static char hook_screenshots_text[sizeof("截图（开启）")] = "截图";
+static char hook_speed_text[sizeof("慢动作（开启）")] = "慢动作";
 
 static void toggle_hook_option (menu_t *menu, void *arg) {
     (void) arg;

@@ -225,10 +225,10 @@ void ui_components_boxart_draw(component_boxart_t *b, int opt_x, int opt_y) {
                 box_y = BOXART_Y_DD;
             }
         }
-        rdpq_mode_push();
-            rdpq_set_mode_copy(true);
-            rdpq_tex_blit(b->image, box_x, box_y, NULL);
-        rdpq_mode_pop();
+        //rdpq_mode_push();
+        rdpq_set_mode_copy(false);
+        rdpq_tex_blit(b->image, box_x, box_y, NULL);
+        //rdpq_mode_pop();
     }
 }
 

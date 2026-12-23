@@ -1,131 +1,71 @@
-/**
- * @file view_image_viewer.c
- * @brief PNG 图片查看器界面
- */
-
 #include <stdlib.h>
 #include <math.h>
 #include <libdragon.h>
 #include "../sound.h"
 
+#include "../jpeg_decoder.h"
 #include "../png_decoder.h"
+#include "utils/fs.h"
 #include "views.h"
 
-/* =========================
-   静态状态
-   ========================= */
+static const char *jpeg_extensions[] = { "jpg", "jpeg", NULL };
 
-/** @brief 是否显示确认提示框 */
-static bool show_message = false;
+static bool show_message;
+static bool image_loading;
+static bool image_set_as_background;
+static bool is_jpeg;
+static surface_t *image;
 
-/** @brief 是否正在加载图片 */
-static bool image_loading = false;
 
-/** @brief 是否将图片设为背景 */
-static bool image_set_as_background = false;
+static char *convert_error_message (int err, bool jpeg) {
+    if (jpeg) {
+        switch ((jpeg_err_t) err) {
+            case JPEG_ERR_INT: return "JPEG 解码器内部错误";
+            case JPEG_ERR_BUSY: return "JPEG 解码器正在忙碌";
+            case JPEG_ERR_OUT_OF_MEM: return "可用内存不足，图片过大";
+            case JPEG_ERR_NO_FILE: return "JPEG 解码器无法打开文件";
+            case JPEG_ERR_BAD_FILE: return "无效的 JPEG 文件";
+            default: return "未知的 JPEG 解码错误";
+        }
+    }
 
-/** @brief 解码后的图片表面 */
-static surface_t *image = NULL;
-
-/* =========================
-   错误处理
-   ========================= */
-
-/** @brief 将 PNG 解码错误码转换为可读字符串 */
-static char *convert_error_message(png_err_t err) {
-    switch (err) {
-        case PNG_ERR_INT:
-            return "PNG 解码器内部错误";
-        case PNG_ERR_BUSY:
-            return "PNG 解码正在进行中";
-        case PNG_ERR_OUT_OF_MEM:
-            return "内存不足，无法解码 PNG";
-        case PNG_ERR_NO_FILE:
-            return "无法打开 PNG 文件";
-        case PNG_ERR_BAD_FILE:
-            return "无效的 PNG 文件";
-        default:
-            return "未知的 PNG 解码错误";
+    switch ((png_err_t) err) {
+        case PNG_ERR_INT: return "PNG 解码器内部错误";
+        case PNG_ERR_BUSY: return "PNG 解码器正在忙碌";
+        case PNG_ERR_OUT_OF_MEM: return "PNG 解码失败：内存不足";
+        case PNG_ERR_NO_FILE: return "PNG 解码器无法打开文件";
+        case PNG_ERR_BAD_FILE: return "无效的 PNG 文件";
+        default: return "未知的 PNG 解码错误";
     }
 }
 
-/* =========================
-   PNG 解码回调
-   ========================= */
-
-static void image_callback(
-    png_err_t err,
-    surface_t *decoded_image,
-    void *callback_data) {
-
-    menu_t *menu = (menu_t *)callback_data;
+static void png_callback (png_err_t err, surface_t *decoded_image, void *callback_data) {
+    menu_t *menu = (menu_t *) (callback_data);
 
     image_loading = false;
-    if (image) {                    // SC64SS: 上一张图片在整个解码期间保持显示
-        surface_free(image);
-        free(image);
-    }
     image = decoded_image;
 
     if (err != PNG_OK) {
-        // 在移交给错误视图前恢复背景——deinit 可能不会运行
+        // 切换到错误视图前恢复背景，因为 deinit 可能不会运行。
         ui_components_background_reload();
-        menu_show_error(menu, convert_error_message(err));
+        menu_show_error(menu, convert_error_message(err, false));
     }
 }
 
-// SC64SS: 解码浏览器当前条目（视图初始化以及移动到相邻条目时）
-static void image_start (menu_t *menu) {
-    show_message = false;
-    image_loading = true;
-    int max_w = display_get_width();
-    int max_h = display_get_height();
+static void jpeg_callback (jpeg_err_t err, surface_t *decoded_image, void *callback_data) {
+    menu_t *menu = (menu_t *) (callback_data);
 
-    path_t *path = path_clone_push(menu->browser.directory, menu->browser.entry->name);
+    image_loading = false;
+    image = decoded_image;
 
-    png_err_t err = png_decoder_start(path_get(path), max_w, max_h, image_callback, menu);
-    if (err != PNG_OK) {
-        image_loading = false;
+    if (err != JPEG_OK) {
         ui_components_background_reload();
-        menu_show_error(menu, convert_error_message(err));
+        menu_show_error(menu, convert_error_message(err, true));
     }
-
-    path_free(path);
 }
 
-// SC64SS: 文件夹中某一方向的下一个图像（-1 向后，+1 向前），没有时返回 -1
-static int image_neighbour (menu_t *menu, int dir) {
-    for (int i = menu->browser.selected + dir; (i >= 0) && (i < menu->browser.entries); i += dir) {
-        if (menu->browser.list[i].type == ENTRY_TYPE_IMAGE) {
-            return i;
-        }
-    }
-    return -1;
-}
 
-// SC64SS: L、R、C-Left、C-Right 和方向键会移动到文件夹中的上一张或下一张图像
-static void image_move (menu_t *menu, int dir) {
-    int i = image_neighbour(menu, dir);
-    if (i < 0) {
-        sound_play_effect(SFX_ERROR);
-        return;
-    }
-    if (image_loading) {
-        png_decoder_abort();
-        image_loading = false;
-    }
-    menu->browser.selected = i;
-    menu->browser.entry = &menu->browser.list[i];
-    sound_play_effect(SFX_CURSOR);
-    image_start(menu);
-}
-
-/* =========================
-   输入处理
-   ========================= */
-
-static void process(menu_t *menu) {
-    /* B 键：退出或关闭提示 */
+static void process (menu_t *menu) {
     if (menu->actions.back) {
         if (show_message) {
             show_message = false;
@@ -133,8 +73,6 @@ static void process(menu_t *menu) {
             menu->next_mode = MENU_MODE_BROWSER;
         }
         sound_play_effect(SFX_EXIT);
-
-    /* A 键：确认或设置背景 */
     } else if (menu->actions.enter && image) {
         if (show_message) {
             show_message = false;
@@ -144,33 +82,21 @@ static void process(menu_t *menu) {
             show_message = true;
         }
         sound_play_effect(SFX_ENTER);
-    } else if (!show_message && (menu->actions.go_left || menu->actions.lz_context)) {
-        image_move(menu, -1);
-    } else if (!show_message && (menu->actions.go_right || menu->actions.options)) {
-        image_move(menu, 1);
     }
 }
 
-/* =========================
-   界面绘制
-   ========================= */
-
-static void draw(menu_t *menu, surface_t *d) {
-    /* 图片尚未解码完成 */
+static void draw (menu_t *menu, surface_t *d) {
     if (!image) {
         rdpq_attach(d, NULL);
 
         ui_components_background_draw();
-        ui_components_loader_draw(
-            png_decoder_get_progress(),
-            "正在加载图片..."
-        );
 
-    /* 图片已解码完成 */
+        float progress = is_jpeg ? jpeg_decoder_get_progress() : png_decoder_get_progress();
+        ui_components_loader_draw(progress, "正在加载图片...");
     } else {
         rdpq_attach_clear(d, NULL);
 
-        /* 缩放图像以适应屏幕，同时保持宽高比 */
+        /* 等比缩放图片以适应屏幕 */
         float scale_x = (float)d->width / image->width;
         float scale_y = (float)d->height / image->height;
         float scale = (scale_x < scale_y) ? scale_x : scale_y;
@@ -188,61 +114,81 @@ static void draw(menu_t *menu, surface_t *d) {
             .filtering = true,
         });
 
-        /* 确认是否设为背景 */
         if (show_message) {
             ui_components_messagebox_draw(
-                "是否将 %s 设为背景图片？\n\nA：是    B：取消",
+                "是否将 %s 设为背景图片？\n\n"
+                "A：是    B：返回",
                 menu->browser.entry->name
             );
-
-        /* 正在应用为背景 */
         } else if (image_set_as_background) {
-            ui_components_messagebox_draw(
-                "正在准备背景图片..."
-            );
+            ui_components_messagebox_draw("正在准备背景图片…");
         }
     }
 
     rdpq_detach_show();
 }
 
-/* =========================
-   资源清理
-   ========================= */
-
-static void deinit(menu_t *menu) {
-    /* 中止正在进行的 PNG 解码 */
+static void deinit (menu_t *menu) {
     if (image_loading) {
-        png_decoder_abort();
+        if (is_jpeg) {
+            jpeg_decoder_abort();
+        } else {
+            png_decoder_abort();
+        }
     }
 
-    /* 释放图片资源 */
+    rspq_wait();
+
     if (image) {
         if (image_set_as_background) {
             ui_components_background_replace_image(image);
         } else {
             surface_free(image);
             free(image);
-            // 恢复初始化时为空出更多解码器内存而释放的背景
+            // 从缓存恢复先前背景到预留的解码缓冲区。
             ui_components_background_reload();
         }
     } else {
-        // 解码失败或被中止——仍要恢复背景
+        // 解码失败或已中止，仍需恢复背景。
         ui_components_background_reload();
     }
     image = NULL;
 }
 
-/* =========================
-   视图生命周期
-   ========================= */
 
 void view_image_viewer_init (menu_t *menu) {
+    show_message = false;
+    image_loading = true;
     image_set_as_background = false;
-    // 临时释放背景图像，以便 PNG 解码器拥有完整的内存预算；
-    // 除非设置了新背景，否则 ui_components_background_reload() 会将其恢复
+    is_jpeg = file_has_extensions(menu->browser.entry->name, jpeg_extensions);
+    image = NULL;
+    // 暂时释放背景图像，让解码器复用预留的背景缓冲区。
     ui_components_background_image_free_only();
-    image_start(menu);
+    surface_t *decode_buffer = ui_components_background_get_decode_buffer();
+    int max_w = display_get_width();
+    int max_h = display_get_height();
+
+    path_t *path = path_clone_push(menu->browser.directory, menu->browser.entry->name);
+
+    int err;
+    if (is_jpeg) {
+        err = decode_buffer
+            ? jpeg_decoder_start_into(path_get(path), max_w, max_h, decode_buffer,
+                                      jpeg_callback, menu)
+            : jpeg_decoder_start(path_get(path), max_w, max_h, jpeg_callback, menu);
+    } else {
+        err = decode_buffer
+            ? png_decoder_start_into(path_get(path), max_w, max_h, decode_buffer,
+                                     png_callback, menu)
+            : png_decoder_start(path_get(path), max_w, max_h, png_callback, menu);
+    }
+    if (err != (is_jpeg ? JPEG_OK : PNG_OK)) {
+        image_loading = false;
+        ui_components_background_reload();
+        menu_show_error(menu, convert_error_message(err, is_jpeg));
+    }
+
+    path_free(path);
 }
 
 void view_image_viewer_display (menu_t *menu, surface_t *display) {

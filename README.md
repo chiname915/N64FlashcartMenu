@@ -39,7 +39,6 @@ Hook 功能采用 [john-steinmeyer/sc64-savestates](https://github.com/john-stei
 
 - 可从 SD 卡 `/menu/bgm` 目录选择 MP3/FLAC 音乐作为背景音乐。
 - 支持关闭、单曲循环和全部循环模式。
-- 针对 4MB/8MB 主机使用不同的 MP3/FLAC 解码缓冲区；播放背景音乐时降低预览图解码预算，减少列表操作卡顿。
 
 ### 字体切换
 
@@ -80,8 +79,7 @@ Hook 功能采用 [john-steinmeyer/sc64-savestates](https://github.com/john-stei
 ### 4MB/8MB 内存优化
 
 - 推荐安装 4MB Expansion Pak 以获得更完整的 Hook、即时存档、FreeCam 和视频播放体验。
-- 默认使用 4M 字库；背景音乐按内存大小自动选择 MP3/FLAC 解码缓冲区。
-- 浏览器预览图最多缓存 3 张并限制每帧解码预算。
+- 浏览器预览图最多缓存 6 张并限制每帧解码预算。
 - 视频播放前释放数据库缓存、播放后自动恢复，降低 4MB 主机内存不足风险。
 
 ## 构建

@@ -1110,6 +1110,7 @@ static component_boxart_t *preview_decoder = NULL;
 static bool preview_decoder_local = false;
 static bool preview_decoder_screenshot = false;
 static int preview_priority_rank = -1;
+static int preview_active_rank = -1;
 static bool preview_init_pending = false;
 static char *rom_filename = NULL;
 static char gameinfo_signature[9];
@@ -1459,6 +1460,15 @@ static void open_hotkeys (menu_t *menu, void *arg) {
     menu->next_mode = MENU_MODE_HOTKEYS;
 }
 
+// SC64SS：打开此游戏的虚拟记忆卡管理界面，可在真实记忆卡与虚拟记忆卡之间复制笔记
+static void open_vpak_copy (menu_t *menu, void *arg) {
+    options_reopen = true;
+    (void)arg;
+    menu->vpak_view.check_code = menu->load.rom_info.check_code;
+    menu->vpak_view.from_rom = true;
+    menu->next_mode = MENU_MODE_VIRTUAL_PAK;
+}
+
 // SC64SS：启动时交给例程的按键：若 ROM 自身的设置可解析为
 // 按键则使用它，否则使用菜单设置，再否则使用内置按键
 static uint16_t sc64ss_key_effective (const char *rom_text, const char *menu_text, const char *builtin) {
@@ -1500,6 +1510,14 @@ static void open_datel_code_editor (menu_t *menu, void *arg) {
     menu->next_mode = MENU_MODE_DATEL_CODE_EDITOR;
 }
 
+#ifdef FEATURE_PATCHER_GUI_ENABLED
+static void set_patcher_option(menu_t *menu, void *arg) {
+    bool enabled = (bool)arg;
+    rom_config_setting_set_patches(menu->load.rom_path, &menu->load.rom_info, enabled);
+    menu->browser.reload = true;
+}
+#endif
+
 static void set_clear_rdram_option(menu_t *menu, void *arg) {
     bool enabled = (bool)arg;
     rom_config_setting_set_clear_rdram(menu->load.rom_path, &menu->load.rom_info, enabled);
@@ -1533,6 +1551,7 @@ static void free_preview_decoder(void) {
 static void clear_preview(void) {
     free_preview_decoder();
     free_preview_image();
+    preview_active_rank = -1;
 }
 
 static bool load_label_preview(menu_t *menu) {
@@ -1656,34 +1675,45 @@ static bool start_screenshot_preview(menu_t *menu) {
     return false;
 }
 
+static bool start_preview_source(menu_t *menu, preview_source_t source, int rank) {
+    if (source == PREVIEW_SOURCE_BOXART) {
+        preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
+        if (preview_decoder) {
+            preview_decoder_local = true;
+            preview_decoder_screenshot = false;
+            preview_priority_rank = rank;
+            preview_active_rank = rank;
+            return true;
+        }
+        if (start_default_preview(menu)) {
+            preview_priority_rank = rank;
+            preview_active_rank = rank;
+            return true;
+        }
+    } else if (source == PREVIEW_SOURCE_SCREENSHOT) {
+        if (start_screenshot_preview(menu)) {
+            preview_priority_rank = rank;
+            preview_active_rank = rank;
+            return true;
+        }
+    } else if (source == PREVIEW_SOURCE_LABEL) {
+        if (load_label_preview(menu)) {
+            preview_priority_rank = rank;
+            preview_active_rank = rank;
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool start_preview_from_rank(menu_t *menu, int start_rank) {
     preview_priority_rank = -1;
     for (int rank = start_rank; rank < PREVIEW_SOURCE_COUNT; rank++) {
-        preview_source_t source = menu->settings.preview_priority[rank];
-        if (source == PREVIEW_SOURCE_BOXART) {
-            preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
-            if (preview_decoder) {
-                preview_decoder_local = true;
-                preview_decoder_screenshot = false;
-                preview_priority_rank = rank;
-                return true;
-            }
-            if (start_default_preview(menu)) {
-                preview_priority_rank = rank;
-                return true;
-            }
-        } else if (source == PREVIEW_SOURCE_SCREENSHOT) {
-            if (start_screenshot_preview(menu)) {
-                preview_priority_rank = rank;
-                return true;
-            }
-        } else if (source == PREVIEW_SOURCE_LABEL) {
-            if (load_label_preview(menu)) {
-                preview_priority_rank = rank;
-                return true;
-            }
+        if (start_preview_source(menu, menu->settings.preview_priority[rank], rank)) {
+            return true;
         }
     }
+    preview_active_rank = -1;
     return false;
 }
 
@@ -1693,6 +1723,7 @@ static void preview_continue_after(menu_t *menu, int rank, bool was_local) {
     }
     if (was_local && start_default_preview(menu)) {
         preview_priority_rank = rank;
+        preview_active_rank = rank;
         return;
     }
     start_preview_from_rank(menu, rank + 1);
@@ -1716,6 +1747,23 @@ static void load_initial_preview(menu_t *menu) {
             start_preview_from_rank(menu, 0);
         } else {
             load_label_preview(menu);
+        }
+    }
+}
+
+static void preview_cycle(menu_t *menu, int direction) {
+    if (!menu->settings.preview_enabled || !menu->load.rom_path) {
+        return;
+    }
+    int start = preview_active_rank;
+    clear_preview();
+    for (int step = 1; step <= PREVIEW_SOURCE_COUNT; step++) {
+        int rank = (start + direction * step) % PREVIEW_SOURCE_COUNT;
+        if (rank < 0) {
+            rank += PREVIEW_SOURCE_COUNT;
+        }
+        if (start_preview_source(menu, menu->settings.preview_priority[rank], rank)) {
+            return;
         }
     }
 }
@@ -1793,6 +1841,37 @@ static component_context_menu_t set_tv_type_context_menu = {
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
 
+// SC64SS：卡上存档槽列表为最后一个已用槽位之后保留的空槽数量
+static int get_rom_savestate_spare_current_selection (menu_t *menu);
+static void set_savestate_spare_option (menu_t *menu, void *arg) {
+    rom_config_setting_set_savestates_spare(menu->load.rom_path, &menu->load.rom_info, (int) (uintptr_t) arg);
+    menu->browser.reload = true;
+}
+static component_context_menu_t set_savestate_spare_menu = {
+    .get_default_selection = get_rom_savestate_spare_current_selection,
+    .list = {
+    { .text = "6 个（默认）", .action = set_savestate_spare_option, .arg = (void *) (6), .stay = true },
+    { .text = "12 个", .action = set_savestate_spare_option, .arg = (void *) (12), .stay = true },
+    { .text = "24 个", .action = set_savestate_spare_option, .arg = (void *) (24), .stay = true },
+    { .text = "48 个", .action = set_savestate_spare_option, .arg = (void *) (48), .stay = true },
+    COMPONENT_CONTEXT_MENU_LIST_END,
+}};
+
+// SC64SS：虚拟手柄记忆卡的端口、关闭与管理存档入口
+static char vpak_port_text[4][48] = { "端口 1", "端口 2", "端口 3", "端口 4" };
+static int get_rom_vpak_current_selection (menu_t *menu);
+static component_context_menu_t set_vpak_options_menu = {
+    .get_default_selection = get_rom_vpak_current_selection,
+    .list = {
+    { .text = vpak_port_text[0], .action = set_vpak_option, .arg = (void *) (1), .stay = true },
+    { .text = vpak_port_text[1], .action = set_vpak_option, .arg = (void *) (2), .stay = true },
+    { .text = vpak_port_text[2], .action = set_vpak_option, .arg = (void *) (3), .stay = true },
+    { .text = vpak_port_text[3], .action = set_vpak_option, .arg = (void *) (4), .stay = true },
+    { .text = "关闭", .action = set_vpak_option, .arg = (void *) (0), .stay = true },
+    { .text = "管理存档", .action = open_vpak_copy, .arg = (void *) (0x100) },
+    COMPONENT_CONTEXT_MENU_LIST_END,
+}};
+
 // SC64SS：Hook 总开关及其子功能。按 A 直接切换开关状态，
 // 关闭总开关只是启动时不启用它们，各子开关的设置仍保留。
 static char hook_master_text[sizeof("Hook 总开关（开启）")] = "Hook 总开关";
@@ -1858,6 +1937,7 @@ static component_context_menu_t set_hook_options_menu = {
     { .text = hook_vpak_text, .action = toggle_vpak_option, .stay = true },
     { .text = hook_screenshots_text, .action = toggle_screenshot_option, .stay = true },
     { .text = hook_speed_text, .action = toggle_speed_option, .stay = true },
+    { .text = "保留空槽数量", .submenu = &set_savestate_spare_menu },
     { .text = "快捷键", .action = open_hotkeys },
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
@@ -1904,6 +1984,7 @@ static component_context_menu_t options_context_menu = { .list = {
     { .text = "设为开机自动加载", .action = set_autoload_type },   // SC64SS：由它的框接管
 #endif
     { .text = "Hook 高级设置", .submenu = &set_hook_options_menu },
+    { .text = "虚拟手柄记忆卡", .submenu = &set_vpak_options_menu },
     { .text = "使用金手指", .submenu = &set_cheat_options_menu },
     { .text = "Datel 金手指编辑器", .action = open_datel_code_editor },
 #ifdef FEATURE_PATCHER_GUI_ENABLED
@@ -1959,6 +2040,17 @@ static int get_rom_cheat_override_current_selection (menu_t *menu) {
         (void *) (menu->load.rom_info.settings.cheats_enabled ? true : false));
 }
 
+static int get_rom_savestate_spare_current_selection (menu_t *menu) {
+    return find_menu_item_index_by_arg(
+        &set_savestate_spare_menu,
+        (void *) (uintptr_t) menu->load.rom_info.settings.savestates_spare);
+}
+
+static int get_rom_vpak_current_selection (menu_t *menu) {
+    int port = menu->load.rom_info.settings.vpak_enabled ? menu->load.rom_info.settings.vpak_port : 0;
+    return find_menu_item_index_by_arg(&set_vpak_options_menu, (void *) (uintptr_t) port);
+}
+
 #ifdef FEATURE_PATCHER_GUI_ENABLED
 static int get_rom_patch_override_current_selection (menu_t *menu) {
     return find_menu_item_index_by_arg(
@@ -2004,7 +2096,28 @@ static component_context_menu_t cheats_load_confirm_menu = { .list = {
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
 
+// SC64SS：在每个端口名称后显示当前插入的设备；真实手柄记忆卡会使该端口变灰
+static void vpak_ports_refresh (void) {
+    for (int p = 0; p < 4; p++) {
+        const char *note = "";
+        bool gray = false;
+        if (!joypad_is_connected((joypad_port_t) p)) {
+            note = "  无手柄";
+        } else {
+            switch (joypad_get_accessory_type((joypad_port_t) p)) {
+                case JOYPAD_ACCESSORY_TYPE_CONTROLLER_PAK: note = "  已插入手柄记忆卡"; gray = true; break;
+                case JOYPAD_ACCESSORY_TYPE_RUMBLE_PAK: note = "  已插入震动包"; break;
+                case JOYPAD_ACCESSORY_TYPE_TRANSFER_PAK: note = "  已插入传输包"; break;
+                default: break;
+            }
+        }
+        snprintf(vpak_port_text[p], sizeof(vpak_port_text[p]), "端口 %d%s", p + 1, note);
+        set_vpak_options_menu.list[p].gray = gray;
+    }
+}
+
 static void process (menu_t *menu) {
+    vpak_ports_refresh();
     refresh_preview(menu);
     hook_menu_refresh(menu);
     if (options_context_menu.row_selected >= 0) {
@@ -2077,6 +2190,12 @@ static void process (menu_t *menu) {
             show_advanced_info_message = true;
         }
         sound_play_effect(SFX_SETTING);
+    } else if (menu->actions.go_right) {
+        preview_cycle(menu, 1);
+        sound_play_effect(SFX_CURSOR);
+    } else if (menu->actions.go_left) {
+        preview_cycle(menu, -1);
+        sound_play_effect(SFX_CURSOR);
     }
 }
 
@@ -2157,6 +2276,7 @@ static void draw (menu_t *menu, surface_t *d) {
             STL_DEFAULT,
             ALIGN_CENTER, VALIGN_TOP,
             "START：高级信息\n"
+            "◀ 切换预览图 ▶\n"
         );
 
         ui_components_actions_bar_text_draw(
@@ -2951,6 +3071,7 @@ static void deinit (void) {
     preview_init_pending = false;
     png_decoder_abort();
     clear_preview();
+    preview_active_rank = -1;
 }
 
 
@@ -2979,6 +3100,7 @@ void view_load_rom_init (menu_t *menu) {
     preview_init_pending = false;
     gameinfo_signature[0] = '\0';
     preview_label_id_valid = false;
+    preview_active_rank = -1;
     if (usb_preset) {
         usb_preset = false;                 // SC64SS：路径已经是视图自己的了
         rom_filename = path_last_get(menu->load.rom_path);
@@ -3054,6 +3176,7 @@ void view_load_rom_init (menu_t *menu) {
 #endif
         preview_init_pending = true;
         ui_components_context_menu_init(&options_context_menu);
+        ui_components_context_menu_init(&cheats_load_confirm_menu);
         if (options_reopen) {   // SC64SS：从选项菜单打开的页面返回：再次显示菜单并定位到该行
             options_reopen = false;
             ui_components_context_menu_show(&options_context_menu);

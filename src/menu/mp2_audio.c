@@ -58,12 +58,12 @@ int plm_audio_get_samplerate(plm_audio_t *self);
 plm_samples_t *plm_audio_decode(plm_audio_t *self);
 void plm_audio_rewind(plm_audio_t *self);
 
-#define MP2_FILE_BUFFER_SIZE_SMALL   (16 * 1024)
-#define MP2_FILE_BUFFER_SIZE_LARGE   (32 * 1024)
-#define MP2_AUDIO_BUFFER_SIZE_SMALL  (4 * 1024)
-#define MP2_AUDIO_BUFFER_SIZE_LARGE  (8 * 1024)
+#define MP2_FILE_BUFFER_SIZE_SMALL   (32 * 1024)
+#define MP2_FILE_BUFFER_SIZE_LARGE   (64 * 1024)
+#define MP2_AUDIO_BUFFER_SIZE_SMALL  (8 * 1024)
+#define MP2_AUDIO_BUFFER_SIZE_LARGE  (16 * 1024)
 #define MP2_AUDIO_PACKET_TYPE   0xC0 /* PES audio stream 0 */
-#define MP2_IO_CHUNK_SIZE       (8192)
+#define MP2_IO_CHUNK_SIZE       (16384)
 
 struct mp2_audio_s {
     FILE *file;
@@ -311,7 +311,19 @@ double mp2_audio_get_time(mp2_audio_t *audio) {
         !mixer_ch_playing(audio->mixer_channel)) {
         return -1.0;
     }
-    return mixer_ch_get_pos(audio->mixer_channel) / (double)audio->samplerate;
+    /* mixer_ch_get_pos() tracks mixed samples written ahead to the audio
+       queue, not samples that have already left the DAC. Subtract the
+       queued AI buffers so video sync does not treat audio as far ahead
+       and constantly skip/seek frames. */
+    double mixed_time = mixer_ch_get_pos(audio->mixer_channel) / (double)audio->samplerate;
+    int output_rate = audio_get_frequency();
+    double queued_time = 0.0;
+    if (output_rate > 0) {
+        queued_time = (double)audio_get_queued_buffers() *
+            (double)audio_get_buffer_length() / (double)output_rate;
+    }
+    double time = mixed_time - queued_time;
+    return time > 0.0 ? time : 0.0;
 }
 
 void mp2_audio_seek_time(mp2_audio_t *audio, double time_sec) {

@@ -337,6 +337,61 @@ static void set_preview_enabled_type(
     menu->browser.reload = true;
 }
 
+static void set_preview_priority_type(menu_t *menu, void *arg);
+
+static component_context_menu_t preview_priority_menu = {
+    .list = {
+        { .text = "封面图 (boxart)", .action = set_preview_priority_type, .stay = true },
+        { .text = "截图", .action = set_preview_priority_type, .stay = true },
+        { .text = "labels.db", .action = set_preview_priority_type, .stay = true },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
+
+static const char *preview_source_label(int source) {
+    switch ((preview_source_t)source) {
+        case PREVIEW_SOURCE_BOXART: return "封面图 (boxart)";
+        case PREVIEW_SOURCE_SCREENSHOT: return "截图";
+        case PREVIEW_SOURCE_LABEL: return "labels.db";
+        default: return "未知";
+    }
+}
+
+static void refresh_preview_priority_menu(menu_t *menu) {
+    for (int i = 0; i < PREVIEW_SOURCE_COUNT; i++) {
+        preview_source_t source = menu->settings.preview_priority[i];
+        if ((int)source < 0 || (int)source >= PREVIEW_SOURCE_COUNT) {
+            source = (preview_source_t)i;
+        }
+        preview_priority_menu.list[i].text = preview_source_label((int)source);
+        preview_priority_menu.list[i].arg = (void *)(uintptr_t)source;
+    }
+}
+
+static void set_preview_priority_type(menu_t *menu, void *arg) {
+    preview_source_t source = (preview_source_t)(uintptr_t)arg;
+    int position = -1;
+    for (int i = 0; i < PREVIEW_SOURCE_COUNT; i++) {
+        if (menu->settings.preview_priority[i] == source) {
+            position = i;
+            break;
+        }
+    }
+    if (position < 0) {
+        return;
+    }
+    if (position > 0) {
+        for (int i = position; i > 0; i--) {
+            menu->settings.preview_priority[i] = menu->settings.preview_priority[i - 1];
+        }
+        menu->settings.preview_priority[0] = source;
+        settings_save(&menu->settings);
+        menu->browser.reload = true;
+    }
+    refresh_preview_priority_menu(menu);
+    preview_priority_menu.row_selected = 0;
+}
+
 static void set_pal60_type(menu_t *menu, void *arg) {
     menu->settings.pal60_enabled = (bool)(uintptr_t)arg;
     settings_save(&menu->settings);
@@ -790,6 +845,7 @@ static component_context_menu_t options_context_menu = {
         { .text = "背景音乐文件", .submenu = NULL },
         { .text = "自定义字体", .submenu = NULL },
         { .text = "自定义预览图", .submenu = &set_preview_enabled_type_context_menu },
+        { .text = "预览图优先级", .submenu = &preview_priority_menu },
         { .text = "使用存档文件夹", .submenu = &set_use_saves_folder_type_context_menu },
         { .text = "显示存档文件夹", .submenu = &set_show_saves_folder_type_context_menu },
         { .text = "显示存档文件", .submenu = &set_show_save_files_type_context_menu },
@@ -821,6 +877,7 @@ static component_context_menu_t options_context_menu = {
 
 static void process(menu_t *menu) {
     refresh_hook_texts(menu);
+    refresh_preview_priority_menu(menu);
     if (ui_components_context_menu_process(
             menu, &options_context_menu)) {
         return;
@@ -969,6 +1026,7 @@ static void draw(menu_t *menu, surface_t *d) {
     );
 
     refresh_hook_texts(menu);
+    refresh_preview_priority_menu(menu);
     ui_components_context_menu_draw(&options_context_menu);
 
     if (show_message_reset_settings) {
@@ -991,6 +1049,7 @@ void view_settings_init(menu_t *menu) {
     bgm_files_scan(menu);
     font_files_scan(menu);
     refresh_hook_texts(menu);
+    refresh_preview_priority_menu(menu);
     ui_components_context_menu_init(&options_context_menu);
     for (int i = 0; options_context_menu.list[i].text != NULL; i++) {
         if (strcmp(options_context_menu.list[i].text, "背景音乐文件") == 0) {

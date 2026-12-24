@@ -20,6 +20,14 @@ typedef enum {
     BGM_MODE_LOOP_ALL = 2,  /**< 打开（循环全部） */
 } bgm_mode_t;
 
+/** @brief 预览图来源，按优先级排列在 settings_t::preview_priority 中 */
+typedef enum {
+    PREVIEW_SOURCE_BOXART = 0,
+    PREVIEW_SOURCE_SCREENSHOT = 1,
+    PREVIEW_SOURCE_LABEL = 2,
+    PREVIEW_SOURCE_COUNT = 3
+} preview_source_t;
+
 /** @brief 设置结构体定义 */
 typedef struct {
     /** @brief 设置架构版本（用于兼容性判断） */
@@ -78,6 +86,9 @@ typedef struct {
 
     /** @brief 是否启用自定义预览图 */
     bool preview_enabled;
+
+    /** @brief 预览图来源优先级，索引 0 最高 */
+    preview_source_t preview_priority[PREVIEW_SOURCE_COUNT];
 
     /** @brief 使用的字库 */
     char *font_file;

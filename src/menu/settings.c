@@ -26,6 +26,11 @@ static settings_t init = {
     .bgm_mode = BGM_MODE_OFF,              // 背景音乐播放模式（默认关闭）
     .bgm_file = "",                        // 背景音乐文件名（/menu/bgm）
     .preview_enabled = false,              // 是否启用自定义预览图
+    .preview_priority = {
+        PREVIEW_SOURCE_BOXART,
+        PREVIEW_SOURCE_SCREENSHOT,
+        PREVIEW_SOURCE_LABEL,
+    },
 
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     .rom_autoload_enabled = false,         // 是否启用 ROM 自动加载
@@ -124,6 +129,25 @@ void settings_load (settings_t *settings) {
     settings->preview_enabled =
         ini_get_bool(ini, "menu", "preview_enabled", init.preview_enabled);
 
+    const char *preview_priority = ini_get_string(ini, "menu", "preview_priority", "BSL");
+    bool preview_seen[PREVIEW_SOURCE_COUNT] = { false };
+    int preview_count = 0;
+    for (const char *p = preview_priority; p && *p && preview_count < PREVIEW_SOURCE_COUNT; p++) {
+        int source = -1;
+        if (*p == 'B') source = PREVIEW_SOURCE_BOXART;
+        else if (*p == 'S') source = PREVIEW_SOURCE_SCREENSHOT;
+        else if (*p == 'L') source = PREVIEW_SOURCE_LABEL;
+        if ((source >= 0) && (source < PREVIEW_SOURCE_COUNT) && !preview_seen[source]) {
+            settings->preview_priority[preview_count++] = (preview_source_t)source;
+            preview_seen[source] = true;
+        }
+    }
+    for (int source = 0; source < PREVIEW_SOURCE_COUNT; source++) {
+        if (!preview_seen[source]) {
+            settings->preview_priority[preview_count++] = (preview_source_t)source;
+        }
+    }
+
     free(settings->font_file);
     settings->font_file =
         strdup(ini_get_string(ini, "menu", "font_file", init.font_file));
@@ -219,6 +243,12 @@ void settings_save (settings_t *settings) {
     ini_set_bool(ini, "menu", "bgm_enabled", settings->bgm_mode != BGM_MODE_OFF);
     ini_set_string(ini, "menu", "bgm_file", settings->bgm_file);
     ini_set_bool(ini, "menu", "preview_enabled", settings->preview_enabled);
+    char preview_priority[PREVIEW_SOURCE_COUNT + 1] = { 0 };
+    for (int i = 0; i < PREVIEW_SOURCE_COUNT; i++) {
+        int source = (int)settings->preview_priority[i];
+        preview_priority[i] = ((source >= 0) && (source < PREVIEW_SOURCE_COUNT)) ? "BSL"[source] : 'B';
+    }
+    ini_set_string(ini, "menu", "preview_priority", preview_priority);
     ini_set_string(ini, "menu", "font_file", settings->font_file);
 
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED

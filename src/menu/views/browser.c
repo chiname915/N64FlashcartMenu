@@ -45,26 +45,31 @@ static int preview_index = -1;            // 正在解码的目录项（-1 表�
 static bool preview_loading = false;
 static bool preview_loading_screenshot = false;
 static bool preview_loading_rom_screenshot = false;
+static int preview_loading_rank = -1;
 static bool preview_image_is_screenshot = false;
 static int preview_rest_index = -1;       // 光标当前停留的目录项
 static int preview_rest = 0;              // 光标在该目录项停留的帧数
 static int preview_failed = -1;           // 解码失败的目录项，不再重复尝试
-static int preview_screenshot_failed = -1; // ROM 截图失败后，下一帧回退到 labels.db
+static int preview_screenshot_failed = -1; // ROM 截图失败后，下一帧回退到下一来源
+static int preview_screenshot_failed_rank = -1;
 static struct { int index; surface_t *img; bool is_screenshot; } preview_cache[PREVIEW_CACHE];
 static int preview_cache_next = 0;        // 下次解码要替换的缓存槽（最旧的一项）
 static component_boxart_t *browser_boxart = NULL;
 static int browser_boxart_index = -1;
+static int browser_boxart_rank = -1;
 
 static void preview_callback(png_err_t err, surface_t *decoded_image, void *callback_data);
 
 static void browser_boxart_free(void) {
     if (!browser_boxart) {
         browser_boxart_index = -1;
+        browser_boxart_rank = -1;
         return;
     }
     ui_components_boxart_free(browser_boxart);
     browser_boxart = NULL;
     browser_boxart_index = -1;
+    browser_boxart_rank = -1;
 }
 
 static surface_t *browser_label_from_rom(menu_t *menu, entry_t *entry) {
@@ -244,7 +249,7 @@ static bool browser_directory_is_screenshot_folder(menu_t *menu) {
     return false;
 }
 
-static bool preview_start_screenshot(menu_t *menu, entry_t *entry, int index) {
+static bool preview_start_screenshot(menu_t *menu, entry_t *entry, int index, int rank) {
     path_t *path = browser_latest_screenshot(menu, entry);
     if (!path) return false;
 
@@ -252,6 +257,7 @@ static bool preview_start_screenshot(menu_t *menu, entry_t *entry, int index) {
     preview_loading = true;
     preview_loading_screenshot = true;
     preview_loading_rom_screenshot = true;
+    preview_loading_rank = rank;
     png_err_t err = png_decoder_start(
         path_get(path), BOXART_WIDTH_MAX, BOXART_HEIGHT_MAX, preview_callback, menu);
     path_free(path);
@@ -261,6 +267,32 @@ static bool preview_start_screenshot(menu_t *menu, entry_t *entry, int index) {
     preview_loading = false;
     preview_loading_screenshot = false;
     preview_loading_rom_screenshot = false;
+    preview_loading_rank = -1;
+    return false;
+}
+
+static bool preview_start_rom_sources(menu_t *menu, entry_t *entry, int index, int start_rank) {
+    for (int rank = start_rank; rank < PREVIEW_SOURCE_COUNT; rank++) {
+        preview_source_t source = menu->settings.preview_priority[rank];
+        if (source == PREVIEW_SOURCE_BOXART) {
+            browser_boxart_free();
+            browser_boxart = browser_preview_from_boxart(menu, entry);
+            if (browser_boxart && browser_boxart->state != BOXART_STATE_FAILED) {
+                browser_boxart_index = index;
+                browser_boxart_rank = rank;
+                return true;
+            }
+            browser_boxart_free();
+        } else if (source == PREVIEW_SOURCE_SCREENSHOT) {
+            if (preview_start_screenshot(menu, entry, index, rank)) return true;
+        } else if (source == PREVIEW_SOURCE_LABEL) {
+            surface_t *label = browser_label_from_rom(menu, entry);
+            if (label) {
+                preview_cache_store(index, label, false);
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -271,6 +303,7 @@ static void preview_abort (void) {
     }
     preview_loading_screenshot = false;
     preview_loading_rom_screenshot = false;
+    preview_loading_rank = -1;
     preview_index = -1;
 }
 
@@ -294,6 +327,7 @@ static void preview_drop (void) {
     preview_loading_rom_screenshot = false;
     preview_failed = -1;
     preview_screenshot_failed = -1;
+    preview_screenshot_failed_rank = -1;
     preview_rest_index = -1;
     preview_rest = 0;
 }
@@ -314,6 +348,7 @@ static void preview_callback (png_err_t err, surface_t *decoded_image, void *cal
         if ((err != PNG_ERR_ABORTED) && (preview_index >= 0)) {
             if (preview_loading_rom_screenshot) {
                 preview_screenshot_failed = preview_index;
+                preview_screenshot_failed_rank = preview_loading_rank;
             } else {
                 preview_failed = preview_index;
             }
@@ -324,11 +359,13 @@ static void preview_callback (png_err_t err, surface_t *decoded_image, void *cal
         preview_image_is_screenshot = false;
         preview_loading_screenshot = false;
         preview_loading_rom_screenshot = false;
+        preview_loading_rank = -1;
         return;
     }
     preview_cache_store(preview_index, decoded_image, preview_loading_screenshot);
     preview_loading_screenshot = false;
     preview_loading_rom_screenshot = false;
+    preview_loading_rank = -1;
     preview_index = -1;
 }
 
@@ -350,18 +387,18 @@ static void preview_follow (menu_t *menu) {
         preview_rest = 0;
         preview_rest_index = -1;
         preview_screenshot_failed = -1;
+        preview_screenshot_failed_rank = -1;
         return;
     }
 
     int want = menu->browser.selected;
     if (preview_screenshot_failed >= 0) {
         int failed_screenshot = preview_screenshot_failed;
+        int failed_rank = preview_screenshot_failed_rank;
         preview_screenshot_failed = -1;
+        preview_screenshot_failed_rank = -1;
         if ((failed_screenshot == want) && want_boxart) {
-            surface_t *label = browser_label_from_rom(menu, e);
-            if (label) {
-                preview_cache_store(want, label, false);
-            } else {
+            if (!preview_start_rom_sources(menu, e, want, failed_rank + 1)) {
                 preview_failed = want;
             }
             return;
@@ -394,17 +431,13 @@ static void preview_follow (menu_t *menu) {
         if (browser_boxart->state == BOXART_STATE_LOADING) return;
         if (browser_boxart->state == BOXART_STATE_FAILED ||
             browser_boxart->state == BOXART_STATE_ABORTED) {
+            int failed_rank = browser_boxart_rank;
             browser_boxart_free();
-            if (!preview_start_screenshot(menu, e, want)) {
-                surface_t *label = browser_label_from_rom(menu, e);
-                if (label) {
-                    preview_cache_store(want, label, false);
-                } else {
-                    preview_image = NULL;
-                    preview_shown = -1;
-                    preview_image_is_screenshot = false;
-                    preview_failed = want;
-                }
+            if (!preview_start_rom_sources(menu, e, want, failed_rank + 1)) {
+                preview_image = NULL;
+                preview_shown = -1;
+                preview_image_is_screenshot = false;
+                preview_failed = want;
             }
             return;
         }
@@ -432,20 +465,8 @@ static void preview_follow (menu_t *menu) {
     preview_shown = -1;
     preview_image_is_screenshot = false;
     if (want_boxart) {
-        // 本地 boxart PNG 和 labels.db 标签都进入同一预览缓存。
-        browser_boxart = browser_preview_from_boxart(menu, e);
-        if (browser_boxart && browser_boxart->state != BOXART_STATE_FAILED) {
-            browser_boxart_index = want;
-            return;
-        }
-        browser_boxart_free();
-        if (!preview_start_screenshot(menu, e, want)) {
-            surface_t *label = browser_label_from_rom(menu, e);
-            if (label) {
-                preview_cache_store(want, label, false);
-            } else {
-                preview_failed = want;
-            }
+        if (!preview_start_rom_sources(menu, e, want, 0)) {
+            preview_failed = want;
         }
         return;
     }
@@ -455,11 +476,13 @@ static void preview_follow (menu_t *menu) {
     preview_loading = true;
     preview_loading_screenshot = browser_directory_is_screenshot_folder(menu);
     preview_loading_rom_screenshot = false;
+    preview_loading_rank = -1;
     if (png_decoder_start(path_get(path), BOXART_WIDTH_MAX, BOXART_HEIGHT_MAX, preview_callback, menu) != PNG_OK) {
         preview_loading = false;        // 解码器忙或内存不足：本次不显示该项预览
         preview_index = -1;
         preview_loading_screenshot = false;
         preview_loading_rom_screenshot = false;
+        preview_loading_rank = -1;
     }
     path_free(path);
 }
@@ -469,39 +492,31 @@ static void preview_draw (void) {
         return;
     }
 
-    if (preview_image_is_screenshot) {
-        ui_components_box_draw(
-            BOXART_X - 2, BOXART_Y - 2,
-            BOXART_X + BOXART_WIDTH + 2, BOXART_Y + BOXART_HEIGHT + 2,
-            RGBA32(0x00, 0x00, 0x00, 0xC0)
-        );
-        ui_components_border_draw(
-            BOXART_X - 2, BOXART_Y - 2,
-            BOXART_X + BOXART_WIDTH + 2, BOXART_Y + BOXART_HEIGHT + 2
-        );
+    float scale = (float)BOXART_WIDTH_MAX / preview_image->width;
+    int disp_w = BOXART_WIDTH_MAX;
+    int disp_h = (int)(preview_image->height * scale + 0.5f);
+    int center_x = BOXART_X + BOXART_WIDTH / 2;
+    int bottom_y = BOXART_Y + BOXART_HEIGHT;
+    int x = center_x - disp_w / 2;
+    int y = bottom_y - disp_h;
 
-        float scale = (float)BOXART_WIDTH_MAX / preview_image->width;
-        int scaled_height = (int)(preview_image->height * scale + 0.5f);
-        int center_x = BOXART_X + BOXART_WIDTH / 2;
-        int bottom_y = BOXART_Y + BOXART_HEIGHT;
-        int x = center_x - BOXART_WIDTH_MAX / 2;
-        int y = bottom_y - scaled_height;
-        //rdpq_mode_push();
-        rdpq_set_mode_copy(false);
-        rdpq_tex_blit(preview_image, x, y, &(rdpq_blitparms_t) {
-            .scale_x = scale,
-            .scale_y = scale,
-        });
-        //rdpq_mode_pop();
-        return;
-    }
-
-    // Non-screenshot previews use the standard box-art drawing path.
-    ui_components_boxart_draw_bottom_center(
-        preview_image,
-        BOXART_X + BOXART_WIDTH / 2,
-        BOXART_Y + BOXART_HEIGHT
+    ui_components_box_draw(
+        x - 2, y - 2,
+        x + disp_w + 2, y + disp_h + 2,
+        RGBA32(0x00, 0x00, 0x00, 0xC0)
     );
+    ui_components_border_draw(
+        x - 2, y - 2,
+        x + disp_w + 2, y + disp_h + 2
+    );
+
+    //rdpq_mode_push();
+    rdpq_set_mode_copy(false);
+    rdpq_tex_blit(preview_image, x, y, &(rdpq_blitparms_t) {
+        .scale_x = scale,
+        .scale_y = scale,
+    });
+    //rdpq_mode_pop();
 }
 
 static const char *hidden_root_paths[] = {

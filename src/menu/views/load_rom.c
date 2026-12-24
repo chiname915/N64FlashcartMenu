@@ -1109,7 +1109,7 @@ static surface_t *preview_image = NULL;
 static component_boxart_t *preview_decoder = NULL;
 static bool preview_decoder_local = false;
 static bool preview_decoder_screenshot = false;
-static bool preview_image_is_screenshot = false;
+static int preview_priority_rank = -1;
 static bool preview_init_pending = false;
 static char *rom_filename = NULL;
 static char gameinfo_signature[9];
@@ -1519,7 +1519,6 @@ static void free_preview_image(void) {
         free(preview_image);
         preview_image = NULL;
     }
-    preview_image_is_screenshot = false;
 }
 
 static void free_preview_decoder(void) {
@@ -1527,6 +1526,7 @@ static void free_preview_decoder(void) {
     preview_decoder = NULL;
     preview_decoder_local = false;
     preview_decoder_screenshot = false;
+    preview_priority_rank = -1;
     if (decoder) ui_components_boxart_free(decoder);
 }
 
@@ -1537,8 +1537,7 @@ static void clear_preview(void) {
 
 static bool load_label_preview(menu_t *menu) {
     free_preview_image();
-    if (!menu->settings.preview_enabled || !menu->load.rom_path ||
-        !labels_db_available() || !preview_label_id_valid) {
+    if (!menu->load.rom_path || !labels_db_available() || !preview_label_id_valid) {
         return false;
     }
     uint32_t id = preview_label_id;
@@ -1549,7 +1548,6 @@ static bool load_label_preview(menu_t *menu) {
         return false;
     }
     preview_image = image;
-    preview_image_is_screenshot = false;
     return true;
 }
 
@@ -1658,9 +1656,46 @@ static bool start_screenshot_preview(menu_t *menu) {
     return false;
 }
 
-static bool load_screenshot_or_label_preview(menu_t *menu) {
-    if (menu->settings.preview_enabled && start_screenshot_preview(menu)) return true;
-    return load_label_preview(menu);
+static bool start_preview_from_rank(menu_t *menu, int start_rank) {
+    preview_priority_rank = -1;
+    for (int rank = start_rank; rank < PREVIEW_SOURCE_COUNT; rank++) {
+        preview_source_t source = menu->settings.preview_priority[rank];
+        if (source == PREVIEW_SOURCE_BOXART) {
+            preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
+            if (preview_decoder) {
+                preview_decoder_local = true;
+                preview_decoder_screenshot = false;
+                preview_priority_rank = rank;
+                return true;
+            }
+            if (start_default_preview(menu)) {
+                preview_priority_rank = rank;
+                return true;
+            }
+        } else if (source == PREVIEW_SOURCE_SCREENSHOT) {
+            if (start_screenshot_preview(menu)) {
+                preview_priority_rank = rank;
+                return true;
+            }
+        } else if (source == PREVIEW_SOURCE_LABEL) {
+            if (load_label_preview(menu)) {
+                preview_priority_rank = rank;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void preview_continue_after(menu_t *menu, int rank, bool was_local) {
+    if (!menu->settings.preview_enabled) {
+        return;
+    }
+    if (was_local && start_default_preview(menu)) {
+        preview_priority_rank = rank;
+        return;
+    }
+    start_preview_from_rank(menu, rank + 1);
 }
 
 static void load_gameinfo_signature(menu_t *menu) {
@@ -1678,16 +1713,9 @@ static void load_initial_preview(menu_t *menu) {
 
     if (menu->load.rom_path) {
         if (menu->settings.preview_enabled) {
-            preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
-            if (preview_decoder) {
-                preview_decoder_local = true;
-                preview_decoder_screenshot = false;
-                return;
-            }
-            if (start_default_preview(menu)) return;
-            load_screenshot_or_label_preview(menu);
+            start_preview_from_rank(menu, 0);
         } else {
-            start_default_preview(menu);
+            load_label_preview(menu);
         }
     }
 }
@@ -1697,20 +1725,15 @@ static void refresh_preview(menu_t *menu) {
 
     if (preview_decoder->state == BOXART_STATE_COMPLETED) {
         bool was_local = preview_decoder_local;
-        bool was_screenshot = preview_decoder_screenshot;
+        int rank = preview_priority_rank;
         if (preview_decoder->image) {
             free_preview_image();
             preview_image = preview_decoder->image;
             preview_decoder->image = NULL;
-            preview_image_is_screenshot = was_screenshot;
         }
         free_preview_decoder();
-        if (!preview_image && was_local) {
-            if (!start_default_preview(menu)) load_screenshot_or_label_preview(menu);
-        } else if (!preview_image && !was_screenshot) {
-            load_screenshot_or_label_preview(menu);
-        } else if (!preview_image && was_screenshot) {
-            load_label_preview(menu);
+        if (!preview_image) {
+            preview_continue_after(menu, rank, was_local);
         }
         return;
     }
@@ -1721,15 +1744,9 @@ static void refresh_preview(menu_t *menu) {
     }
 
     bool was_local = preview_decoder_local;
-    bool was_screenshot = preview_decoder_screenshot;
+    int rank = preview_priority_rank;
     free_preview_decoder();
-    if (was_local) {
-        if (!start_default_preview(menu)) load_screenshot_or_label_preview(menu);
-    } else if (!was_screenshot) {
-        load_screenshot_or_label_preview(menu);
-    } else {
-        load_label_preview(menu);
-    }
+    preview_continue_after(menu, rank, was_local);
 }
 
 static component_context_menu_t set_cic_type_context_menu = {
@@ -2149,36 +2166,30 @@ static void draw (menu_t *menu, surface_t *d) {
         );
 
 
-        if (preview_image && preview_image_is_screenshot) {
+        if (preview_image && preview_image->width > 0 && preview_image->height > 0) {
+            float scale = (float)BOXART_WIDTH_MAX / preview_image->width;
+            int disp_w = BOXART_WIDTH_MAX;
+            int disp_h = (int)(preview_image->height * scale + 0.5f);
+            int center_x = BOXART_X + BOXART_WIDTH / 2;
+            int bottom_y = BOXART_Y + BOXART_HEIGHT;
+            int x = center_x - disp_w / 2;
+            int y = bottom_y - disp_h;
+
             ui_components_box_draw(
-                BOXART_X - 2, BOXART_Y - 2,
-                BOXART_X + BOXART_WIDTH + 2, BOXART_Y + BOXART_HEIGHT + 2,
+                x - 2, y - 2,
+                x + disp_w + 2, y + disp_h + 2,
                 RGBA32(0x00, 0x00, 0x00, 0xC0)
             );
             ui_components_border_draw(
-                BOXART_X - 2, BOXART_Y - 2,
-                BOXART_X + BOXART_WIDTH + 2, BOXART_Y + BOXART_HEIGHT + 2
+                x - 2, y - 2,
+                x + disp_w + 2, y + disp_h + 2
             );
 
-            float scale = (float)BOXART_WIDTH_MAX / preview_image->width;
-            int scaled_height = (int)(preview_image->height * scale + 0.5f);
-            int center_x = BOXART_X + BOXART_WIDTH / 2;
-            int bottom_y = BOXART_Y + BOXART_HEIGHT;
-            int x = center_x - BOXART_WIDTH_MAX / 2;
-            int y = bottom_y - scaled_height;
-            rdpq_mode_push();
             rdpq_set_mode_copy(false);
             rdpq_tex_blit(preview_image, x, y, &(rdpq_blitparms_t) {
                 .scale_x = scale,
                 .scale_y = scale,
             });
-            rdpq_mode_pop();
-        } else if (preview_image != NULL) {
-            ui_components_boxart_draw_bottom_center(
-                preview_image,
-                BOXART_X + BOXART_WIDTH / 2,
-                BOXART_Y + BOXART_HEIGHT
-            );
         }
 
         if (show_extra_info_message) {

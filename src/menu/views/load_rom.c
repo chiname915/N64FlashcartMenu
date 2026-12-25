@@ -1718,9 +1718,6 @@ static bool start_preview_from_rank(menu_t *menu, int start_rank) {
 }
 
 static void preview_continue_after(menu_t *menu, int rank, bool was_local) {
-    if (!menu->settings.preview_enabled) {
-        return;
-    }
     if (was_local && start_default_preview(menu)) {
         preview_priority_rank = rank;
         preview_active_rank = rank;
@@ -1745,14 +1742,22 @@ static void load_initial_preview(menu_t *menu) {
     if (menu->load.rom_path) {
         if (menu->settings.preview_enabled) {
             start_preview_from_rank(menu, 0);
-        } else {
-            load_label_preview(menu);
+        } else if (load_label_preview(menu)) {
+            // With custom previews disabled, labels.db is the initial image.
+            // Keep its position in the configured order so left/right can
+            // continue cycling through all three sources from that image.
+            for (int rank = 0; rank < PREVIEW_SOURCE_COUNT; rank++) {
+                if (menu->settings.preview_priority[rank] == PREVIEW_SOURCE_LABEL) {
+                    preview_active_rank = rank;
+                    break;
+                }
+            }
         }
     }
 }
 
 static void preview_cycle(menu_t *menu, int direction) {
-    if (!menu->settings.preview_enabled || !menu->load.rom_path) {
+    if (!menu->load.rom_path) {
         return;
     }
     int start = preview_active_rank;
@@ -2276,7 +2281,7 @@ static void draw (menu_t *menu, surface_t *d) {
             STL_DEFAULT,
             ALIGN_CENTER, VALIGN_TOP,
             "START：高级信息\n"
-            "◀ 切换预览图 ▶\n"
+            "左/右：切换预览图\n"
         );
 
         ui_components_actions_bar_text_draw(

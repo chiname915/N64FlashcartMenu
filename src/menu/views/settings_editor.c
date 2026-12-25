@@ -472,6 +472,123 @@ static void set_rumble_enabled_type(
 
 #endif
 
+typedef enum {
+    SETTING_TOGGLE_PROTECTED_ENTRIES,
+    SETTING_TOGGLE_SOUNDFX,
+    SETTING_TOGGLE_PREVIEW,
+    SETTING_TOGGLE_USE_SAVES_FOLDER,
+    SETTING_TOGGLE_SHOW_SAVES_FOLDER,
+    SETTING_TOGGLE_SHOW_SAVE_FILES,
+    SETTING_TOGGLE_SHOW_CHEAT_FILES,
+    SETTING_TOGGLE_WRAP_FILE_LIST,
+    SETTING_TOGGLE_RTC,
+    SETTING_TOGGLE_PAL60,
+#ifdef FEATURE_AUTOLOAD_ROM_ENABLED
+    SETTING_TOGGLE_LOADING_PROGRESS,
+#else
+    SETTING_TOGGLE_FAST_REBOOT,
+#endif
+#ifdef BETA_SETTINGS
+    SETTING_TOGGLE_SHOW_FILE_EXTENSIONS,
+    SETTING_TOGGLE_SHOW_ROM_TAGS,
+    SETTING_TOGGLE_RUMBLE,
+#endif
+    SETTING_TOGGLE_COUNT
+} setting_toggle_t;
+
+static char setting_toggle_text[SETTING_TOGGLE_COUNT][64];
+static const char *const setting_toggle_names[SETTING_TOGGLE_COUNT] = {
+    "显示隐藏文件",
+    "音效",
+    "自定义预览图",
+    "使用存档文件夹",
+    "显示存档文件夹",
+    "显示存档文件",
+    "显示金手指文件",
+    "列表循环滚动",
+    "RTC",
+    "PAL60 模式",
+#ifdef FEATURE_AUTOLOAD_ROM_ENABLED
+    "ROM 加载进度条",
+#else
+    "快速重启 ROM",
+#endif
+#ifdef BETA_SETTINGS
+    "隐藏 ROM 扩展名",
+    "隐藏 ROM 标签",
+    "震动反馈",
+#endif
+};
+
+static bool setting_toggle_value(menu_t *menu, setting_toggle_t setting) {
+    switch (setting) {
+        case SETTING_TOGGLE_PROTECTED_ENTRIES: return menu->settings.show_protected_entries;
+        case SETTING_TOGGLE_SOUNDFX: return menu->settings.soundfx_enabled;
+        case SETTING_TOGGLE_PREVIEW: return menu->settings.preview_enabled;
+        case SETTING_TOGGLE_USE_SAVES_FOLDER: return menu->settings.use_saves_folder;
+        case SETTING_TOGGLE_SHOW_SAVES_FOLDER: return menu->settings.show_saves_folder;
+        case SETTING_TOGGLE_SHOW_SAVE_FILES: return menu->settings.show_save_files;
+        case SETTING_TOGGLE_SHOW_CHEAT_FILES: return menu->settings.show_cheat_files;
+        case SETTING_TOGGLE_WRAP_FILE_LIST: return menu->settings.wrap_file_list_scrolling;
+        case SETTING_TOGGLE_RTC: return menu->settings.joybus_rtc_enabled;
+        case SETTING_TOGGLE_PAL60: return menu->settings.pal60_enabled;
+#ifdef FEATURE_AUTOLOAD_ROM_ENABLED
+        case SETTING_TOGGLE_LOADING_PROGRESS: return menu->settings.loading_progress_bar_enabled;
+#else
+        case SETTING_TOGGLE_FAST_REBOOT: return menu->settings.rom_fast_reboot_enabled;
+#endif
+#ifdef BETA_SETTINGS
+        case SETTING_TOGGLE_SHOW_FILE_EXTENSIONS: return menu->settings.show_browser_file_extensions;
+        case SETTING_TOGGLE_SHOW_ROM_TAGS: return menu->settings.show_browser_rom_tags;
+        case SETTING_TOGGLE_RUMBLE: return menu->settings.rumble_enabled;
+#endif
+        default: return false;
+    }
+}
+
+static void toggle_setting_option(menu_t *menu, void *arg) {
+    setting_toggle_t setting = (setting_toggle_t)(uintptr_t)arg;
+    bool enabled = !setting_toggle_value(menu, setting);
+    void *value = (void *)(uintptr_t)enabled;
+
+    switch (setting) {
+        case SETTING_TOGGLE_PROTECTED_ENTRIES: set_protected_entries_type(menu, value); break;
+        case SETTING_TOGGLE_SOUNDFX: set_soundfx_enabled_type(menu, value); break;
+        case SETTING_TOGGLE_PREVIEW: set_preview_enabled_type(menu, value); break;
+        case SETTING_TOGGLE_USE_SAVES_FOLDER: set_use_saves_folder_type(menu, value); break;
+        case SETTING_TOGGLE_SHOW_SAVES_FOLDER: set_show_saves_folder_type(menu, value); break;
+        case SETTING_TOGGLE_SHOW_SAVE_FILES: set_show_save_files_type(menu, value); break;
+        case SETTING_TOGGLE_SHOW_CHEAT_FILES: set_show_cheat_files_type(menu, value); break;
+        case SETTING_TOGGLE_WRAP_FILE_LIST: set_wrap_file_list_scrolling_type(menu, value); break;
+        case SETTING_TOGGLE_RTC: set_joybus_rtc_enabled_type(menu, value); break;
+        case SETTING_TOGGLE_PAL60: set_pal60_type(menu, value); break;
+#ifdef FEATURE_AUTOLOAD_ROM_ENABLED
+        case SETTING_TOGGLE_LOADING_PROGRESS: set_loading_progress_bar_enabled_type(menu, value); break;
+#else
+        case SETTING_TOGGLE_FAST_REBOOT: set_use_rom_fast_reboot_enabled_type(menu, value); break;
+#endif
+#ifdef BETA_SETTINGS
+        case SETTING_TOGGLE_SHOW_FILE_EXTENSIONS: set_show_browser_file_extensions_type(menu, value); break;
+        case SETTING_TOGGLE_SHOW_ROM_TAGS: set_show_browser_rom_tags_type(menu, value); break;
+        case SETTING_TOGGLE_RUMBLE: set_rumble_enabled_type(menu, value); break;
+#endif
+        default: break;
+    }
+}
+
+static void refresh_setting_toggle_texts(menu_t *menu) {
+    for (int i = 0; i < SETTING_TOGGLE_COUNT; i++) {
+        const char *state = setting_toggle_value(menu, (setting_toggle_t)i) ? "开启" : "关闭";
+        if (i == SETTING_TOGGLE_RTC) {
+            snprintf(setting_toggle_text[i], sizeof(setting_toggle_text[i]),
+                     "RTC（%s；动物森林需关闭）", state);
+        } else {
+            snprintf(setting_toggle_text[i], sizeof(setting_toggle_text[i]),
+                     "%s（%s）", setting_toggle_names[i], state);
+        }
+    }
+}
+
 // SC64SS：复位按钮：返回菜单（如 SummerCart64 的做法），或
 // 重新启动之前运行的游戏（view_startup_init）
 static void set_reset_restarts_rom_type (menu_t *menu, void *arg) {
@@ -500,62 +617,6 @@ static void remove_background_image (menu_t *menu, void *arg) {
    子菜单
    ========================= */
 
-#ifdef FEATURE_AUTOLOAD_ROM_ENABLED
-static int get_loading_progress_bar_enabled_current_selection(
-    menu_t *menu) {
-    return menu->settings.loading_progress_bar_enabled ? 0 : 1;
-}
-
-static component_context_menu_t
-set_loading_progress_bar_enabled_context_menu = {
-    .get_default_selection =
-        get_loading_progress_bar_enabled_current_selection,
-    .list = {
-        { "开启", set_loading_progress_bar_enabled_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_loading_progress_bar_enabled_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-#endif
-
-static int get_protected_entries_current_selection(
-    menu_t *menu) {
-    return menu->settings.show_protected_entries ? 0 : 1;
-}
-
-static component_context_menu_t
-set_protected_entries_type_context_menu = {
-    .get_default_selection =
-        get_protected_entries_current_selection,
-    .list = {
-        { "开启", set_protected_entries_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_protected_entries_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_soundfx_enabled_current_selection(
-    menu_t *menu) {
-    return menu->settings.soundfx_enabled ? 0 : 1;
-}
-
-static component_context_menu_t
-set_soundfx_enabled_type_context_menu = {
-    .get_default_selection =
-        get_soundfx_enabled_current_selection,
-    .list = {
-        { "开启", set_soundfx_enabled_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_soundfx_enabled_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
 static int get_bgm_mode_current_selection(
     menu_t *menu) {
     switch (menu->settings.bgm_mode) {
@@ -579,122 +640,6 @@ set_bgm_mode_context_menu = {
           (void *)(uintptr_t)BGM_MODE_LOOP_ALL },
         { "关闭", set_bgm_mode_type,
           (void *)(uintptr_t)BGM_MODE_OFF },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_preview_enabled_current_selection(
-    menu_t *menu) {
-    return menu->settings.preview_enabled ? 0 : 1;
-}
-
-static component_context_menu_t
-set_preview_enabled_type_context_menu = {
-    .get_default_selection =
-        get_preview_enabled_current_selection,
-    .list = {
-        { "开启", set_preview_enabled_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_preview_enabled_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_use_saves_folder_current_selection(
-    menu_t *menu) {
-    return menu->settings.use_saves_folder ? 0 : 1;
-}
-
-static component_context_menu_t
-set_use_saves_folder_type_context_menu = {
-    .get_default_selection =
-        get_use_saves_folder_current_selection,
-    .list = {
-        { "开启", set_use_saves_folder_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_use_saves_folder_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_show_saves_folder_current_selection(
-    menu_t *menu) {
-    return menu->settings.show_saves_folder ? 0 : 1;
-}
-
-static component_context_menu_t
-set_show_saves_folder_type_context_menu = {
-    .get_default_selection =
-        get_show_saves_folder_current_selection,
-    .list = {
-        { "开启", set_show_saves_folder_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_show_saves_folder_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_show_save_files_current_selection(
-    menu_t *menu) {
-    return menu->settings.show_save_files ? 0 : 1;
-}
-
-static component_context_menu_t
-set_show_save_files_type_context_menu = {
-    .get_default_selection =
-        get_show_save_files_current_selection,
-    .list = {
-        { "开启", set_show_save_files_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_show_save_files_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_show_cheat_files_current_selection(
-    menu_t *menu) {
-    return menu->settings.show_cheat_files ? 0 : 1;
-}
-
-static component_context_menu_t
-set_show_cheat_files_type_context_menu = {
-    .get_default_selection =
-        get_show_cheat_files_current_selection,
-    .list = {
-        { "开启", set_show_cheat_files_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_show_cheat_files_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_pal60_current_selection(menu_t *menu) {
-    return menu->settings.pal60_enabled ? 0 : 1;
-}
-
-static component_context_menu_t set_pal60_type_context_menu = {
-    .get_default_selection = get_pal60_current_selection,
-    .list = {
-        { "开启", set_pal60_type, (void *)(uintptr_t)true },
-        { "关闭", set_pal60_type, (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_wrap_file_list_scrolling_current_selection(menu_t *menu) {
-    return menu->settings.wrap_file_list_scrolling ? 0 : 1;
-}
-
-static component_context_menu_t set_wrap_file_list_scrolling_context_menu = {
-    .get_default_selection = get_wrap_file_list_scrolling_current_selection,
-    .list = {
-        { "开启", set_wrap_file_list_scrolling_type, (void *)(uintptr_t)true },
-        { "关闭", set_wrap_file_list_scrolling_type, (void *)(uintptr_t)false },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };
@@ -736,19 +681,6 @@ static component_context_menu_t set_hook_options_menu = {
     }
 };
 
-static int get_joybus_rtc_current_selection(menu_t *menu) {
-    return menu->settings.joybus_rtc_enabled ? 0 : 1;
-}
-
-static component_context_menu_t set_joybus_rtc_enabled_type_context_menu = {
-    .get_default_selection = get_joybus_rtc_current_selection,
-    .list = {
-        { "开启", set_joybus_rtc_enabled_type, (void *)(uintptr_t)true },
-        { "关闭", set_joybus_rtc_enabled_type, (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
 static int get_reset_restarts_rom_current_selection (menu_t *menu) {
     return menu->settings.reset_restarts_rom ? 1 : 0;
 }
@@ -761,111 +693,35 @@ static component_context_menu_t set_reset_button_context_menu = {
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
 
-#ifndef FEATURE_AUTOLOAD_ROM_ENABLED
-static int get_use_rom_fast_reboot_current_selection(
-    menu_t *menu) {
-    return menu->settings.rom_fast_reboot_enabled ? 0 : 1;
-}
-
-static component_context_menu_t
-set_use_rom_fast_reboot_context_menu = {
-    .get_default_selection =
-        get_use_rom_fast_reboot_current_selection,
-    .list = {
-        { "开启", set_use_rom_fast_reboot_enabled_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_use_rom_fast_reboot_enabled_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-#endif
-
-#ifdef BETA_SETTINGS
-static int get_show_browser_file_extensions_current_selection(
-    menu_t *menu) {
-    return menu->settings.show_browser_file_extensions ? 0 : 1;
-}
-
-static component_context_menu_t
-set_show_browser_file_extensions_context_menu = {
-    .get_default_selection =
-        get_show_browser_file_extensions_current_selection,
-    .list = {
-        { "开启", set_show_browser_file_extensions_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_show_browser_file_extensions_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_show_browser_rom_tags_current_selection(
-    menu_t *menu) {
-    return menu->settings.show_browser_rom_tags ? 0 : 1;
-}
-
-static component_context_menu_t
-set_show_browser_rom_tags_context_menu = {
-    .get_default_selection =
-        get_show_browser_rom_tags_current_selection,
-    .list = {
-        { "开启", set_show_browser_rom_tags_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_show_browser_rom_tags_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-
-static int get_rumble_enabled_current_selection(
-    menu_t *menu) {
-    return menu->settings.rumble_enabled ? 0 : 1;
-}
-
-static component_context_menu_t
-set_rumble_enabled_type_context_menu = {
-    .get_default_selection =
-        get_rumble_enabled_current_selection,
-    .list = {
-        { "开启", set_rumble_enabled_type,
-          (void *)(uintptr_t)true },
-        { "关闭", set_rumble_enabled_type,
-          (void *)(uintptr_t)false },
-        COMPONENT_CONTEXT_MENU_LIST_END,
-    }
-};
-#endif
-
 static component_context_menu_t options_context_menu = {
     .list = {
-        { .text = "显示隐藏文件", .submenu = &set_protected_entries_type_context_menu },
-        { .text = "音效", .submenu = &set_soundfx_enabled_type_context_menu },
+        { .text = setting_toggle_text[SETTING_TOGGLE_PROTECTED_ENTRIES], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_PROTECTED_ENTRIES, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_SOUNDFX], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SOUNDFX, .stay = true },
         { .text = "背景音乐", .submenu = &set_bgm_mode_context_menu },
         { .text = "背景音乐文件", .submenu = NULL },
         { .text = "自定义字体", .submenu = NULL },
-        { .text = "自定义预览图", .submenu = &set_preview_enabled_type_context_menu },
+        { .text = setting_toggle_text[SETTING_TOGGLE_PREVIEW], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_PREVIEW, .stay = true },
         { .text = "预览图优先级", .submenu = &preview_priority_menu },
-        { .text = "使用存档文件夹", .submenu = &set_use_saves_folder_type_context_menu },
-        { .text = "显示存档文件夹", .submenu = &set_show_saves_folder_type_context_menu },
-        { .text = "显示存档文件", .submenu = &set_show_save_files_type_context_menu },
-        { .text = "显示金手指文件", .submenu = &set_show_cheat_files_type_context_menu },
-        { .text = "列表循环滚动", .submenu = &set_wrap_file_list_scrolling_context_menu },
+        { .text = setting_toggle_text[SETTING_TOGGLE_USE_SAVES_FOLDER], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_USE_SAVES_FOLDER, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_SHOW_SAVES_FOLDER], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SHOW_SAVES_FOLDER, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_SHOW_SAVE_FILES], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SHOW_SAVE_FILES, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_SHOW_CHEAT_FILES], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SHOW_CHEAT_FILES, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_WRAP_FILE_LIST], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_WRAP_FILE_LIST, .stay = true },
         { .text = "Hook 高级设置", .submenu = &set_hook_options_menu },
         { .text = shadow_cpak_enabled_text, .action = toggle_shadow_cpak_enabled, .stay = true },
-        { .text = "禁用RTC（动物森林需关闭）", .submenu = &set_joybus_rtc_enabled_type_context_menu },
-        { .text = "PAL60 模式", .submenu = &set_pal60_type_context_menu },
+        { .text = setting_toggle_text[SETTING_TOGGLE_RTC], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_RTC, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_PAL60], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_PAL60, .stay = true },
         { .text = "重置按钮", .submenu = &set_reset_button_context_menu },
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
-        { .text = "ROM 加载进度条", .submenu = &set_loading_progress_bar_enabled_context_menu },
+        { .text = setting_toggle_text[SETTING_TOGGLE_LOADING_PROGRESS], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_LOADING_PROGRESS, .stay = true },
 #else
-        { .text = "快速重启 ROM", .submenu = &set_use_rom_fast_reboot_context_menu },
+        { .text = setting_toggle_text[SETTING_TOGGLE_FAST_REBOOT], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_FAST_REBOOT, .stay = true },
 #endif
         { "移除背景", .action = remove_background_image },
 #ifdef BETA_SETTINGS
-        { .text = "隐藏 ROM 扩展名", .submenu = &set_show_browser_file_extensions_context_menu },
-        { .text = "隐藏 ROM 标签", .submenu = &set_show_browser_rom_tags_context_menu },
-        { .text = "震动反馈", .submenu = &set_rumble_enabled_type_context_menu },
+        { .text = setting_toggle_text[SETTING_TOGGLE_SHOW_FILE_EXTENSIONS], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SHOW_FILE_EXTENSIONS, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_SHOW_ROM_TAGS], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SHOW_ROM_TAGS, .stay = true },
+        { .text = setting_toggle_text[SETTING_TOGGLE_RUMBLE], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_RUMBLE, .stay = true },
 #endif
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
@@ -876,6 +732,7 @@ static component_context_menu_t options_context_menu = {
    ========================= */
 
 static void process(menu_t *menu) {
+    refresh_setting_toggle_texts(menu);
     refresh_hook_texts(menu);
     refresh_preview_priority_menu(menu);
     if (ui_components_context_menu_process(
@@ -987,7 +844,7 @@ static void draw(menu_t *menu, surface_t *d) {
         format_switch(menu->settings.pal60_enabled),
         "列表循环滚动",
         format_switch(menu->settings.wrap_file_list_scrolling),
-        "禁用RTC（动物森林需关闭）",
+        "RTC（动物森林需关闭）",
         format_switch(menu->settings.joybus_rtc_enabled),
         "重置按钮",
         (menu->settings.reset_restarts_rom ? "重启游戏" : "返回菜单"),
@@ -1025,6 +882,7 @@ static void draw(menu_t *menu, surface_t *d) {
         "是否重置所有设置？"
     );
 
+    refresh_setting_toggle_texts(menu);
     refresh_hook_texts(menu);
     refresh_preview_priority_menu(menu);
     ui_components_context_menu_draw(&options_context_menu);
@@ -1048,13 +906,14 @@ static void draw(menu_t *menu, surface_t *d) {
 void view_settings_init(menu_t *menu) {
     bgm_files_scan(menu);
     font_files_scan(menu);
+    refresh_setting_toggle_texts(menu);
     refresh_hook_texts(menu);
     refresh_preview_priority_menu(menu);
     ui_components_context_menu_init(&options_context_menu);
     for (int i = 0; options_context_menu.list[i].text != NULL; i++) {
         if (strcmp(options_context_menu.list[i].text, "背景音乐文件") == 0) {
             options_context_menu.list[i].submenu = bgm_file_menu;
-        } else if (strcmp(options_context_menu.list[i].text, "字体") == 0) {
+        } else if (strcmp(options_context_menu.list[i].text, "自定义字体") == 0) {
             options_context_menu.list[i].submenu = font_file_menu;
         }
     }

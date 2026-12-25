@@ -296,7 +296,7 @@ static char *ov_dec(char *d, uint32_t v) {
     return d;
 }
 
-/* 根据 SC64 RTC 的两个字生成“20YYMMDD HH:MM”；时钟不可用时显示“无时钟”。 */
+/* 根据 SC64 RTC 的两个字生成“YYMMDD HH:MM”；时钟不可用时显示“无时钟”。 */
 static void ov_stamp_text(char *d, uint32_t date, uint32_t time) {
     uint32_t year = (date >> 16) & 0xFFu, month = (date >> 8) & 0xFFu, day = date & 0xFFu;
     uint32_t hour = (time >> 16) & 0xFFu, minute = (time >> 8) & 0xFFu;
@@ -304,7 +304,7 @@ static void ov_stamp_text(char *d, uint32_t date, uint32_t time) {
         ov_cat(d, "无时钟");
         return;
     }
-    d = ov_cat(d, "20"); d = ov_num2(d, year); d = ov_num2(d, month); d = ov_num2(d, day);
+    d = ov_num2(d, year); d = ov_num2(d, month); d = ov_num2(d, day);
     *d++ = ' '; d = ov_num2(d, hour); *d++ = ':'; d = ov_num2(d, minute); *d = 0;
 }
 
@@ -537,11 +537,9 @@ static uint32_t menu_run(uint32_t cause, uint32_t mi) {
                         break;
                     }
                     card_info(idx, &st, &d, &t);
-                    p = ov_cat(p, (idx == cur) ? "> " : "  ");
-                    if (idx + 1u < 100u) *p++ = ' ';
-                    if (idx + 1u < 10u) *p++ = ' ';
+                    *p++ = (idx == cur) ? '>' : ' ';
                     p = ov_dec(p, idx + 1u);
-                    p = ov_cat(p, "  ");
+                    *p++ = ' ';
                     if (st & 0xFFu) {
                         ov_stamp_text(p, d, t);
                         if (st & SLX_RESIDENT) {   /* 存档时启用了慢动作 */
@@ -607,8 +605,7 @@ static uint32_t menu_run(uint32_t cause, uint32_t mi) {
                     ov_text(&s, x0 + 8u * sc, y0 + 50u * sc, line, (grow == 1u) ? hi : white);
                 }
                     ov_text(&s, x0 + 8u * sc, y0 + 64u * sc, (grow == 2u) ? "> 返回菜单" : "  返回菜单", (grow == 2u) ? hi : white);
-                p = ov_cat(line, (grow == 3u) ? "> 存档退出" : "  存档退出");
-                ov_dec(p, cur + 1u);
+                ov_cat(line, (grow == 3u) ? "> 存档退出" : "  存档退出");
                 ov_text(&s, x0 + 8u * sc, y0 + 78u * sc, line, (grow == 3u) ? hi : white);
                 if (pak_on) {
                     p = ov_cat(line, (grow == 4u) ? "> 记忆卡 < " : "  记忆卡 < ");
@@ -621,8 +618,7 @@ static uint32_t menu_run(uint32_t cause, uint32_t mi) {
                     ov_cat(p, " >");
                     ov_text(&s, x0 + 8u * sc, y0 + 92u * sc, line, (grow == 4u) ? hi : white);
                 }
-                p = ov_cat(line, (grow == gdel) ? "> 删除" : "  删除");
-                ov_dec(p, cur + 1u);
+                ov_cat(line, (grow == gdel) ? "> 删除" : "  删除");
                 ov_text(&s, x0 + 8u * sc, y0 + (pak_on ? 106u : 92u) * sc, line, (grow == gdel) ? hi : ((cst & 0xFFu) ? white : grey));
                 ov_text(&s, x0 + 8u * sc, y0 + (pak_on ? 120u : 106u) * sc, (grow == gcam) ? "> 镜头" : "  镜头", (grow == gcam) ? hi : white);
                 if (confirm == 2u) {

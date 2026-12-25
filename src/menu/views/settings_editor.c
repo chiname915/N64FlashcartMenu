@@ -397,11 +397,6 @@ static void set_pal60_type(menu_t *menu, void *arg) {
     settings_save(&menu->settings);
 }
 
-static void set_joybus_rtc_enabled_type(menu_t *menu, void *arg) {
-    menu->settings.joybus_rtc_enabled = (bool)(uintptr_t)arg;
-    settings_save(&menu->settings);
-}
-
 static void toggle_shadow_cpak_enabled(menu_t *menu, void *arg) {
     (void)arg;
     menu->settings.shadow_cpak_enabled = !menu->settings.shadow_cpak_enabled;
@@ -481,7 +476,6 @@ typedef enum {
     SETTING_TOGGLE_SHOW_SAVE_FILES,
     SETTING_TOGGLE_SHOW_CHEAT_FILES,
     SETTING_TOGGLE_WRAP_FILE_LIST,
-    SETTING_TOGGLE_RTC,
     SETTING_TOGGLE_PAL60,
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     SETTING_TOGGLE_LOADING_PROGRESS,
@@ -506,7 +500,6 @@ static const char *const setting_toggle_names[SETTING_TOGGLE_COUNT] = {
     "显示存档文件",
     "显示金手指文件",
     "列表循环滚动",
-    "RTC",
     "PAL60 模式",
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     "ROM 加载进度条",
@@ -530,7 +523,6 @@ static bool setting_toggle_value(menu_t *menu, setting_toggle_t setting) {
         case SETTING_TOGGLE_SHOW_SAVE_FILES: return menu->settings.show_save_files;
         case SETTING_TOGGLE_SHOW_CHEAT_FILES: return menu->settings.show_cheat_files;
         case SETTING_TOGGLE_WRAP_FILE_LIST: return menu->settings.wrap_file_list_scrolling;
-        case SETTING_TOGGLE_RTC: return menu->settings.joybus_rtc_enabled;
         case SETTING_TOGGLE_PAL60: return menu->settings.pal60_enabled;
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
         case SETTING_TOGGLE_LOADING_PROGRESS: return menu->settings.loading_progress_bar_enabled;
@@ -560,7 +552,6 @@ static void toggle_setting_option(menu_t *menu, void *arg) {
         case SETTING_TOGGLE_SHOW_SAVE_FILES: set_show_save_files_type(menu, value); break;
         case SETTING_TOGGLE_SHOW_CHEAT_FILES: set_show_cheat_files_type(menu, value); break;
         case SETTING_TOGGLE_WRAP_FILE_LIST: set_wrap_file_list_scrolling_type(menu, value); break;
-        case SETTING_TOGGLE_RTC: set_joybus_rtc_enabled_type(menu, value); break;
         case SETTING_TOGGLE_PAL60: set_pal60_type(menu, value); break;
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
         case SETTING_TOGGLE_LOADING_PROGRESS: set_loading_progress_bar_enabled_type(menu, value); break;
@@ -579,13 +570,8 @@ static void toggle_setting_option(menu_t *menu, void *arg) {
 static void refresh_setting_toggle_texts(menu_t *menu) {
     for (int i = 0; i < SETTING_TOGGLE_COUNT; i++) {
         const char *state = setting_toggle_value(menu, (setting_toggle_t)i) ? "开启" : "关闭";
-        if (i == SETTING_TOGGLE_RTC) {
-            snprintf(setting_toggle_text[i], sizeof(setting_toggle_text[i]),
-                     "RTC（%s；动物森林需关闭）", state);
-        } else {
-            snprintf(setting_toggle_text[i], sizeof(setting_toggle_text[i]),
-                     "%s（%s）", setting_toggle_names[i], state);
-        }
+        snprintf(setting_toggle_text[i], sizeof(setting_toggle_text[i]),
+                 "%s（%s）", setting_toggle_names[i], state);
     }
 }
 
@@ -709,7 +695,6 @@ static component_context_menu_t options_context_menu = {
         { .text = setting_toggle_text[SETTING_TOGGLE_WRAP_FILE_LIST], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_WRAP_FILE_LIST, .stay = true },
         { .text = "Hook 高级设置", .submenu = &set_hook_options_menu },
         { .text = shadow_cpak_enabled_text, .action = toggle_shadow_cpak_enabled, .stay = true },
-        { .text = setting_toggle_text[SETTING_TOGGLE_RTC], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_RTC, .stay = true },
         { .text = setting_toggle_text[SETTING_TOGGLE_PAL60], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_PAL60, .stay = true },
         { .text = "重置按钮", .submenu = &set_reset_button_context_menu },
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
@@ -799,7 +784,6 @@ static void draw(menu_t *menu, surface_t *d) {
         "     %s：\t%s\n"
         "     %s：\t%s\n"
         "     %s：\t%s\n"
-        "     %s：\t%s\n"
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
         "     %s：\t%s\n"
 #else
@@ -844,8 +828,6 @@ static void draw(menu_t *menu, surface_t *d) {
         format_switch(menu->settings.pal60_enabled),
         "列表循环滚动",
         format_switch(menu->settings.wrap_file_list_scrolling),
-        "RTC（动物森林需关闭）",
-        format_switch(menu->settings.joybus_rtc_enabled),
         "重置按钮",
         (menu->settings.reset_restarts_rom ? "重启游戏" : "返回菜单"),
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED

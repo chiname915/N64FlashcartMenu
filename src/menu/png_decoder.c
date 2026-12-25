@@ -337,7 +337,7 @@ void png_decoder_poll (void) {
     }
     uint32_t t0 = get_ticks();
     // 背景音乐解码同样在 CPU 上运行；播放时给图片解码更小的每帧预算，避免列表操作掉帧。
-    uint32_t budget_ms = sound_bgm_is_active() ? 2u : 9u;
+    uint32_t budget_ms = sound_bgm_is_active() ? 6u : 9u;
     while (png_decoder_row()) {
         if (TICKS_DISTANCE(t0, get_ticks()) > TICKS_FROM_MS(budget_ms)) {
             break;

@@ -196,6 +196,7 @@ typedef struct {
 
     struct {
         bool cheats_enabled;        /**< 已启用金手指 */
+        bool rtc_enabled;           /**< Joybus RTC 对此 ROM 可见（默认开启） */
         bool hook_enabled;          /**< SC64SS：Hook 总开关（默认开启；关闭时停用存档状态、虚拟记忆卡和截图） */
         bool screenshots_enabled;   /**< SC64SS：已完成截图的子开关（默认开启；还需设置截图快捷键） */
         bool savestates_enabled;    /**< SC64SS：已启用存档状态（默认关闭：使用槽位文件） */
@@ -330,6 +331,8 @@ rom_err_t rom_config_override_tv_type(path_t *path, rom_info_t *rom_info, rom_tv
  * @return rom_err_t 错误码
  */
 rom_err_t rom_config_setting_set_cheats (path_t *path, rom_info_t *rom_info, bool enabled);
+/** 设置此 ROM 启动时是否向游戏提供 Joybus RTC（默认为开启）。 */
+rom_err_t rom_config_setting_set_rtc_enabled (path_t *path, rom_info_t *rom_info, bool enabled);
 
 /**
  * @brief SC64SS：设置 ROM 的存档状态选项。

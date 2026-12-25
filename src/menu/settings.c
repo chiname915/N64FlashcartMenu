@@ -12,7 +12,6 @@ static settings_t init = {
     .schema_revision = 1,                  // 设置结构版本号
     .first_run = true,                     // 首次运行标志
     .pal60_enabled = true,                 // PAL 主机是否启用 60Hz
-    .joybus_rtc_enabled = true,            // 启动 ROM 时保持 Joybus RTC 运行
     .force_progressive_scan = false,       // 强制逐行扫描（240p）
     .show_protected_entries = false,       // 是否显示受保护文件
     .default_directory = "/",              // 默认启动目录（根目录）
@@ -88,8 +87,6 @@ void settings_load (settings_t *settings) {
         ini_get_bool(ini, "menu", "first_run", init.first_run);
     settings->pal60_enabled =
         ini_get_bool(ini, "menu", "pal60", init.pal60_enabled);
-    settings->joybus_rtc_enabled =
-        ini_get_bool(ini, "menu", "joybus_rtc_enabled", init.joybus_rtc_enabled);
     settings->force_progressive_scan =
         ini_get_bool(ini, "menu", "force_progressive_scan", init.force_progressive_scan);
     settings->show_protected_entries =
@@ -227,7 +224,6 @@ void settings_save (settings_t *settings) {
     ini_set_int(ini, "menu", "schema_revision", settings->schema_revision);
     ini_set_bool(ini, "menu", "first_run", settings->first_run);
     ini_set_bool(ini, "menu", "pal60", settings->pal60_enabled);
-    ini_set_bool(ini, "menu", "joybus_rtc_enabled", settings->joybus_rtc_enabled);
     ini_set_bool(ini, "menu", "force_progressive_scan", settings->force_progressive_scan);
     ini_set_bool(ini, "menu", "show_protected_entries", settings->show_protected_entries);
     ini_set_string(ini, "menu", "default_directory", settings->default_directory);

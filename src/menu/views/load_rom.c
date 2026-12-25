@@ -1241,10 +1241,6 @@ static inline const char *format_boolean_type (bool bool_value) {
 static int get_rom_cic_override_current_selection (menu_t *menu);
 static int get_rom_save_override_current_selection (menu_t *menu);
 static int get_rom_tv_override_current_selection (menu_t *menu);
-static int get_rom_cheat_override_current_selection (menu_t *menu);
-#ifdef FEATURE_PATCHER_GUI_ENABLED
-static int get_rom_patch_override_current_selection (menu_t *menu);
-#endif
 
 static void set_cic_type (menu_t *menu, void *arg) {
     rom_cic_type_t cic_type = (rom_cic_type_t) (arg);
@@ -1884,6 +1880,37 @@ static char hook_savestates_text[sizeof("即时存档（开启）")] = "即时�
 static char hook_vpak_text[sizeof("虚拟手柄记忆卡（开启）")] = "虚拟手柄记忆卡";
 static char hook_screenshots_text[sizeof("截图（开启）")] = "截图";
 static char hook_speed_text[sizeof("慢动作（开启）")] = "慢动作";
+static char rtc_visibility_text[sizeof("RTC（关闭；动物森林需关闭）")] = "RTC";
+static char cheat_option_text[sizeof("使用金手指（关闭）")] = "使用金手指";
+#ifdef FEATURE_PATCHER_GUI_ENABLED
+static char patcher_option_text[sizeof("使用补丁（关闭）")] = "使用补丁";
+#endif
+static char clear_rdram_option_text[sizeof("启动时清除 RDRAM（关闭）")] = "启动时清除 RDRAM";
+
+static void toggle_rtc_visibility_option(menu_t *menu, void *arg) {
+    (void)arg;
+    rom_config_setting_set_rtc_enabled(
+        menu->load.rom_path, &menu->load.rom_info,
+        !menu->load.rom_info.settings.rtc_enabled);
+    menu->browser.reload = true;
+}
+
+static void toggle_cheat_option(menu_t *menu, void *arg) {
+    (void)arg;
+    set_cheat_option(menu, (void *)(uintptr_t)!menu->load.rom_info.settings.cheats_enabled);
+}
+
+#ifdef FEATURE_PATCHER_GUI_ENABLED
+static void toggle_patcher_option(menu_t *menu, void *arg) {
+    (void)arg;
+    set_patcher_option(menu, (void *)(uintptr_t)!menu->load.rom_info.settings.patches_enabled);
+}
+#endif
+
+static void toggle_clear_rdram_option(menu_t *menu, void *arg) {
+    (void)arg;
+    set_clear_rdram_option(menu, (void *)(uintptr_t)!menu->load.rom_info.settings.clear_rdram_enabled);
+}
 
 static void toggle_hook_option (menu_t *menu, void *arg) {
     (void) arg;
@@ -1923,6 +1950,17 @@ static void toggle_speed_option (menu_t *menu, void *arg) {
 static void hook_menu_refresh(menu_t *menu) {
     const char *on = "开启";
     const char *off = "关闭";
+    snprintf(rtc_visibility_text, sizeof(rtc_visibility_text),
+             "RTC（%s；动物森林需关闭）",
+             menu->load.rom_info.settings.rtc_enabled ? on : off);
+    snprintf(cheat_option_text, sizeof(cheat_option_text), "使用金手指（%s）",
+             menu->load.rom_info.settings.cheats_enabled ? on : off);
+    snprintf(clear_rdram_option_text, sizeof(clear_rdram_option_text), "启动时清除 RDRAM（%s）",
+             menu->load.rom_info.settings.clear_rdram_enabled ? on : off);
+#ifdef FEATURE_PATCHER_GUI_ENABLED
+    snprintf(patcher_option_text, sizeof(patcher_option_text), "使用补丁（%s）",
+             menu->load.rom_info.settings.patches_enabled ? on : off);
+#endif
     snprintf(hook_master_text, sizeof(hook_master_text), "Hook 总开关（%s）",
              menu->load.rom_info.settings.hook_enabled ? on : off);
     snprintf(hook_savestates_text, sizeof(hook_savestates_text), "即时存档（%s）",
@@ -1953,49 +1991,22 @@ static component_context_menu_t set_hook_options_menu = {
 // 常驻在 RAM 顶部（ROM ini 中 hook_borrowed=0）。金手指（使用带 .datel 的
 // 金手指）保留经典布局：引擎位于 RAM 顶部。
 
-static component_context_menu_t set_cheat_options_menu = {
-    .get_default_selection = get_rom_cheat_override_current_selection,
-    .list = {
-    { .text = "启用", .action = set_cheat_option, .arg = (void *) (true), .stay = true},
-    { .text = "禁用", .action = set_cheat_option, .arg = (void *) (false), .stay = true},
-    COMPONENT_CONTEXT_MENU_LIST_END,
-}};
-
-#ifdef FEATURE_PATCHER_GUI_ENABLED
-static component_context_menu_t set_patcher_options_menu = {
-    .get_default_selection = get_rom_patch_override_current_selection,
-    .list = {
-    { .text = "启用", .action = set_patcher_option, .arg = (void *) (true), .stay = true},
-    { .text = "禁用", .action = set_patcher_option, .arg = (void *) (false), .stay = true},
-    COMPONENT_CONTEXT_MENU_LIST_END,
-}};
-#endif
-
-static int get_rom_clear_rdram_current_selection (menu_t *menu);
-
-static component_context_menu_t set_clear_rdram_options_menu = {
-    .get_default_selection = get_rom_clear_rdram_current_selection,
-    .list = {
-    { .text = "启用", .action = set_clear_rdram_option, .arg = (void *) (true), .stay = true},
-    { .text = "禁用", .action = set_clear_rdram_option, .arg = (void *) (false), .stay = true},
-    COMPONENT_CONTEXT_MENU_LIST_END,
-}};
-
 static component_context_menu_t options_context_menu = { .list = {
     { .text = "设置 CIC 类型", .submenu = &set_cic_type_context_menu },
     { .text = "设置存档类型", .submenu = &set_save_type_context_menu },
     { .text = "设置电视制式", .submenu = &set_tv_type_context_menu },
+    { .text = rtc_visibility_text, .action = toggle_rtc_visibility_option, .stay = true },
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     { .text = "设为开机自动加载", .action = set_autoload_type },   // SC64SS：由它的框接管
 #endif
     { .text = "Hook 高级设置", .submenu = &set_hook_options_menu },
     { .text = "虚拟手柄记忆卡", .submenu = &set_vpak_options_menu },
-    { .text = "使用金手指", .submenu = &set_cheat_options_menu },
+    { .text = cheat_option_text, .action = toggle_cheat_option, .stay = true },
     { .text = "Datel 金手指编辑器", .action = open_datel_code_editor },
 #ifdef FEATURE_PATCHER_GUI_ENABLED
-    { .text = "使用补丁", .submenu = &set_patcher_options_menu },
+    { .text = patcher_option_text, .action = toggle_patcher_option, .stay = true },
 #endif
-    { .text = "启动时清除 RDRAM", .submenu = &set_clear_rdram_options_menu },
+    { .text = clear_rdram_option_text, .action = toggle_clear_rdram_option, .stay = true },
     { .text = "添加到收藏夹", .action = add_favorite },
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
@@ -2039,12 +2050,6 @@ static int get_rom_tv_override_current_selection (menu_t *menu) {
         (void *) (menu->load.rom_info.boot_override.tv_type));
 }
 
-static int get_rom_cheat_override_current_selection (menu_t *menu) {
-    return find_menu_item_index_by_arg(
-        &set_cheat_options_menu,
-        (void *) (menu->load.rom_info.settings.cheats_enabled ? true : false));
-}
-
 static int get_rom_savestate_spare_current_selection (menu_t *menu) {
     return find_menu_item_index_by_arg(
         &set_savestate_spare_menu,
@@ -2054,20 +2059,6 @@ static int get_rom_savestate_spare_current_selection (menu_t *menu) {
 static int get_rom_vpak_current_selection (menu_t *menu) {
     int port = menu->load.rom_info.settings.vpak_enabled ? menu->load.rom_info.settings.vpak_port : 0;
     return find_menu_item_index_by_arg(&set_vpak_options_menu, (void *) (uintptr_t) port);
-}
-
-#ifdef FEATURE_PATCHER_GUI_ENABLED
-static int get_rom_patch_override_current_selection (menu_t *menu) {
-    return find_menu_item_index_by_arg(
-        &set_patcher_options_menu,
-        (void *) (menu->load.rom_info.settings.patches_enabled ? true : false));
-}
-#endif
-
-static int get_rom_clear_rdram_current_selection (menu_t *menu) {
-    return find_menu_item_index_by_arg(
-        &set_clear_rdram_options_menu,
-        (void *) (menu->load.rom_info.settings.clear_rdram_enabled ? true : false));
 }
 
 static bool rom_requires_missing_expansion_pak (menu_t *menu) {
@@ -2493,7 +2484,7 @@ static void load (menu_t *menu) {
 
     /* 设置 RTC 是否对 N64 可见。SC64 由固件屏蔽 Joybus RTC 应答，等效 ED64P 无 RTC。
        不支持或设置失败时，关闭状态退回为停止 Joybus RTC 时钟 */
-    bool rtc_visible = menu->settings.joybus_rtc_enabled;
+    bool rtc_visible = menu->load.rom_info.settings.rtc_enabled;
     if (flashcart_set_rtc_enabled(rtc_visible) != FLASHCART_OK &&
         !rtc_visible && rtc_get_source() == RTC_SOURCE_JOYBUS) {
         joybus_rtc_set_stopped(true);

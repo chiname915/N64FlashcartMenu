@@ -917,6 +917,7 @@ static void extract_rom_info(match_t *match, rom_header_t *rom_header, rom_info_
     }
 
     rom_info->settings.cheats_enabled = false;
+    rom_info->settings.rtc_enabled = true;
     rom_info->settings.hook_enabled = true;
     rom_info->settings.screenshots_enabled = true;
     rom_info->settings.savestates_enabled = false;
@@ -1173,6 +1174,7 @@ static void load_rom_config_from_file(path_t *path, rom_info_t *rom_info) {
     if (rom_config_ini) {
         // 通用
         rom_info->settings.cheats_enabled = ini_get_bool(rom_config_ini, "", "cheats_enabled", false);
+        rom_info->settings.rtc_enabled = ini_get_bool(rom_config_ini, "", "rtc_enabled", true);
         rom_info->settings.hook_enabled = ini_get_bool(rom_config_ini, "", "hook_enabled", true);
         rom_info->settings.screenshots_enabled = ini_get_bool(rom_config_ini, "", "screenshots_enabled", true);
         rom_info->settings.savestates_enabled = ini_get_bool(rom_config_ini, "", "savestates_enabled", false);
@@ -1338,6 +1340,11 @@ rom_err_t rom_config_override_tv_type (path_t *path, rom_info_t *rom_info, rom_t
 rom_err_t rom_config_setting_set_cheats (path_t *path, rom_info_t *rom_info, bool enabled) {
     rom_info->settings.cheats_enabled = enabled;
     return save_rom_config_setting_to_file(path, "", "cheats_enabled", enabled, false);
+}
+
+rom_err_t rom_config_setting_set_rtc_enabled (path_t *path, rom_info_t *rom_info, bool enabled) {
+    rom_info->settings.rtc_enabled = enabled;
+    return save_rom_config_setting_to_file(path, "", "rtc_enabled", enabled, true);
 }
 
 rom_err_t rom_config_setting_set_hook_enabled (path_t *path, rom_info_t *rom_info, bool enabled) {

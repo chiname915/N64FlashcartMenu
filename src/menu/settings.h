@@ -104,9 +104,6 @@ typedef struct {
     bool hook_screenshots_enabled;
     bool hook_speed_enabled;
 
-    /** @brief 启动 ROM 时保持 Joybus RTC 运行（保存到配置文件） */
-    bool joybus_rtc_enabled;
-
     /** @brief SC64SS：除非游戏自己的 ini 另有说明，否则每个游戏都会得到的存档状态热键（"L+R+Up"） */
     char *ss_key_save;
     char *ss_key_load;

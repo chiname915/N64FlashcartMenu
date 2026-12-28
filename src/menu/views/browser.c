@@ -51,16 +51,36 @@ static bool preview_loading_screenshot = false;
 static bool preview_loading_rom_screenshot = false;
 static int preview_loading_rank = -1;
 static bool preview_image_is_screenshot = false;
+static bool preview_image_is_label = false;
 static int preview_rest_index = -1;       // 光标当前停留的目录项
 static int preview_rest = 0;              // 光标在该目录项停留的帧数
 static int preview_failed = -1;           // 解码失败的目录项，不再重复尝试
 static int preview_screenshot_failed = -1; // ROM 截图失败后，下一帧回退到下一来源
 static int preview_screenshot_failed_rank = -1;
-static struct { int index; surface_t *img; bool is_screenshot; } preview_cache[PREVIEW_CACHE_MAX];
+static struct { int index; surface_t *img; bool is_screenshot; bool is_label; } preview_cache[PREVIEW_CACHE_MAX];
 static int preview_cache_next = 0;        // 下次解码要替换的缓存槽（最旧的一项）
 static component_boxart_t *browser_boxart = NULL;
 static int browser_boxart_index = -1;
 static int browser_boxart_rank = -1;
+static char *browser_boxart_dir_key = NULL;
+static bool browser_boxart_dir_present = false;
+
+static bool browser_boxart_dir_available(menu_t *menu) {
+    const char *dir = path_get(menu->browser.directory);
+    if (!browser_boxart_dir_key || strcmp(browser_boxart_dir_key, dir) != 0) {
+        free(browser_boxart_dir_key);
+        browser_boxart_dir_key = strdup(dir);
+        path_t *boxart_dir = path_clone(menu->browser.directory);
+        if (boxart_dir) {
+            path_push(boxart_dir, "boxart");
+            browser_boxart_dir_present = directory_exists(path_get(boxart_dir));
+            path_free(boxart_dir);
+        } else {
+            browser_boxart_dir_present = false;
+        }
+    }
+    return browser_boxart_dir_present;
+}
 
 static void preview_callback(png_err_t err, surface_t *decoded_image, void *callback_data);
 
@@ -95,7 +115,7 @@ static surface_t *browser_label_from_rom(menu_t *menu, entry_t *entry) {
     return image;
 }
 
-static void preview_cache_store(int index, surface_t *image, bool is_screenshot) {
+static void preview_cache_store(int index, surface_t *image, bool is_screenshot, bool is_label) {
     if (!image) return;
 
     int limit = preview_cache_limit();
@@ -106,6 +126,7 @@ static void preview_cache_store(int index, surface_t *image, bool is_screenshot)
             preview_image = NULL;
             preview_shown = -1;
             preview_image_is_screenshot = false;
+            preview_image_is_label = false;
         }
         surface_free(preview_cache[slot].img);
         free(preview_cache[slot].img);
@@ -113,9 +134,11 @@ static void preview_cache_store(int index, surface_t *image, bool is_screenshot)
     preview_cache[slot].index = index;
     preview_cache[slot].img = image;
     preview_cache[slot].is_screenshot = is_screenshot;
+    preview_cache[slot].is_label = is_label;
     preview_image = image;
     preview_shown = index;
     preview_image_is_screenshot = is_screenshot;
+    preview_image_is_label = is_label;
 }
 
 static void boxart_decoder_callback(png_err_t err, surface_t *decoded_image, void *callback_data) {
@@ -131,7 +154,7 @@ static void boxart_decoder_callback(png_err_t err, surface_t *decoded_image, voi
     if (err == PNG_OK && decoded_image) {
         int index = browser_boxart_index;
         boxart->state = BOXART_STATE_COMPLETED;
-        preview_cache_store(index, decoded_image, false);
+        preview_cache_store(index, decoded_image, false, false);
     } else {
         if (decoded_image) {
             surface_free(decoded_image);
@@ -162,7 +185,7 @@ static component_boxart_t *ui_components_boxart_init_from_rom_path(char *image_p
 }
 
 static component_boxart_t *browser_preview_from_boxart(menu_t *menu, entry_t *entry) {
-    if (!entry || !entry->name) {
+    if (!entry || !entry->name || !browser_boxart_dir_available(menu)) {
         return NULL;
     }
 
@@ -280,6 +303,7 @@ static bool preview_start_rom_sources(menu_t *menu, entry_t *entry, int index, i
     for (int rank = start_rank; rank < PREVIEW_SOURCE_COUNT; rank++) {
         preview_source_t source = menu->settings.preview_priority[rank];
         if (source == PREVIEW_SOURCE_BOXART) {
+            if (!browser_boxart_dir_available(menu)) continue;
             browser_boxart_free();
             browser_boxart = browser_preview_from_boxart(menu, entry);
             if (browser_boxart && browser_boxart->state != BOXART_STATE_FAILED) {
@@ -293,7 +317,7 @@ static bool preview_start_rom_sources(menu_t *menu, entry_t *entry, int index, i
         } else if (source == PREVIEW_SOURCE_LABEL) {
             surface_t *label = browser_label_from_rom(menu, entry);
             if (label) {
-                preview_cache_store(index, label, false);
+                preview_cache_store(index, label, false, true);
                 return true;
             }
         }
@@ -316,6 +340,9 @@ static void preview_abort (void) {
 static void preview_drop (void) {
     preview_abort();
     browser_boxart_free();
+    free(browser_boxart_dir_key);
+    browser_boxart_dir_key = NULL;
+    browser_boxart_dir_present = false;
     for (int i = 0; i < PREVIEW_CACHE_MAX; i++) {
         if (preview_cache[i].img) {
             surface_free(preview_cache[i].img);
@@ -328,6 +355,7 @@ static void preview_drop (void) {
     preview_image = NULL;
     preview_shown = -1;
     preview_image_is_screenshot = false;
+    preview_image_is_label = false;
     preview_loading_screenshot = false;
     preview_loading_rom_screenshot = false;
     preview_failed = -1;
@@ -363,12 +391,13 @@ static void preview_callback (png_err_t err, surface_t *decoded_image, void *cal
         preview_image = NULL;
         preview_shown = -1;
         preview_image_is_screenshot = false;
+        preview_image_is_label = false;
         preview_loading_screenshot = false;
         preview_loading_rom_screenshot = false;
         preview_loading_rank = -1;
         return;
     }
-    preview_cache_store(preview_index, decoded_image, preview_loading_screenshot);
+    preview_cache_store(preview_index, decoded_image, preview_loading_screenshot, false);
     preview_loading_screenshot = false;
     preview_loading_rom_screenshot = false;
     preview_loading_rank = -1;
@@ -390,6 +419,7 @@ static void preview_follow (menu_t *menu) {
         preview_image = NULL;
         preview_shown = -1;
         preview_image_is_screenshot = false;
+        preview_image_is_label = false;
         preview_rest = 0;
         preview_rest_index = -1;
         preview_screenshot_failed = -1;
@@ -422,9 +452,11 @@ static void preview_follow (menu_t *menu) {
         preview_image = cached;
         preview_shown = want;
         preview_image_is_screenshot = false;
+        preview_image_is_label = false;
         for (int i = 0; i < preview_cache_limit(); i++) {
             if (preview_cache[i].img == cached) {
                 preview_image_is_screenshot = preview_cache[i].is_screenshot;
+                preview_image_is_label = preview_cache[i].is_label;
                 break;
             }
         }
@@ -441,9 +473,10 @@ static void preview_follow (menu_t *menu) {
             browser_boxart_free();
             if (!preview_start_rom_sources(menu, e, want, failed_rank + 1)) {
                 preview_image = NULL;
-                preview_shown = -1;
-                preview_image_is_screenshot = false;
-                preview_failed = want;
+        preview_shown = -1;
+        preview_image_is_screenshot = false;
+        preview_image_is_label = false;
+        preview_failed = want;
             }
             return;
         }
@@ -455,6 +488,7 @@ static void preview_follow (menu_t *menu) {
         preview_image = NULL;
         preview_shown = -1;
         preview_image_is_screenshot = false;
+        preview_image_is_label = false;
         return;
     }
 
@@ -470,6 +504,7 @@ static void preview_follow (menu_t *menu) {
     preview_image = NULL;
     preview_shown = -1;
     preview_image_is_screenshot = false;
+    preview_image_is_label = false;
     if (want_boxart) {
         if (!preview_start_rom_sources(menu, e, want, 0)) {
             preview_failed = want;
@@ -498,8 +533,8 @@ static void preview_draw (void) {
         return;
     }
 
-    float scale = (float)BOXART_WIDTH_MAX / preview_image->width;
-    int disp_w = BOXART_WIDTH_MAX;
+    int disp_w = preview_image_is_label ? LABELS_PREVIEW_DISPLAY_WIDTH : BOXART_WIDTH_MAX;
+    float scale = (float)disp_w / preview_image->width;
     int disp_h = (int)(preview_image->height * scale + 0.5f);
     int center_x = BOXART_X + BOXART_WIDTH / 2;
     int bottom_y = BOXART_Y + BOXART_HEIGHT;
@@ -713,7 +748,7 @@ static bool load_archive (menu_t *menu) {
         return true;
     }
 
-    if (!is_memory_expanded() && prechecked_entries > ARCHIVE_MAX_ENTRIES_JUMPER_PAK) {
+    if (!fonts_expanded_budget() && prechecked_entries > ARCHIVE_MAX_ENTRIES_JUMPER_PAK) {
         archive_entry_limit_exceeded = true;
         return true;
     }
@@ -726,7 +761,7 @@ static bool load_archive (menu_t *menu) {
     menu->browser.archive = true;
     int32_t zip_entries = (int32_t)mz_zip_reader_get_num_files(&menu->browser.zip);
 
-    if (!is_memory_expanded() && zip_entries > ARCHIVE_MAX_ENTRIES_JUMPER_PAK) {
+    if (!fonts_expanded_budget() && zip_entries > ARCHIVE_MAX_ENTRIES_JUMPER_PAK) {
         archive_entry_limit_exceeded = true;
         browser_list_free(menu);
         return true;
@@ -815,7 +850,7 @@ static bool load_directory (menu_t *menu) {
         }
 
         if (!hide) {
-            if (!is_memory_expanded() && menu->browser.entries >= DIRECTORY_MAX_ENTRIES_JUMPER_PAK) {
+            if (!fonts_expanded_budget() && menu->browser.entries >= DIRECTORY_MAX_ENTRIES_JUMPER_PAK) {
                 path_free(path);
                 browser_list_free(menu);
                 directory_entry_limit_exceeded = true;

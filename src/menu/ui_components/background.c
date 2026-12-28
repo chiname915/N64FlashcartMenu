@@ -11,6 +11,7 @@
 #include "../ui_components.h"
 #include "constants.h"
 #include "utils/fs.h"
+#include "../fonts.h"
 
 #define CACHE_METADATA_MAGIC    (0x424B4731)
 #define BACKGROUND_CACHE_READ_CHUNK (32 * 1024)
@@ -303,12 +304,15 @@ void ui_components_background_init(char *cache_location) {
         background->cache_location = strdup(cache_location);
         int bw, bh;
         background_buffer_size(&bw, &bh);
-        background->decode_buffer = surface_alloc(FMT_RGBA16, bw, bh);
-        if (background->decode_buffer.buffer == NULL) {
-            debugf("[Background] Unable to reserve decode buffer\n");
+        /* 4MB 默认精简字库时预算等同于 8MB；背景缓冲用半分辨率按需分配。 */
+        if (fonts_expanded_budget()) {
+            background->decode_buffer = surface_alloc(FMT_RGBA16, bw, bh);
+            if (background->decode_buffer.buffer == NULL) {
+                debugf("[Background] Unable to reserve decode buffer\n");
+            }
+            load_from_cache(background);
+            prepare_background(background);
         }
-        load_from_cache(background);
-        prepare_background(background);
     }
 }
 

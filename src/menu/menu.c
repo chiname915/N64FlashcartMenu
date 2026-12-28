@@ -117,7 +117,9 @@ static void menu_init (boot_params_t *boot_params) {
     settings_init(path_get(path));
     settings_load(&menu->settings);
     path_pop(path);
-    gameinfo_init();
+    if (fonts_expanded_budget()) {
+        gameinfo_init();
+    }
     path_t *labels_path = path_init(menu->storage_prefix, "/menu/labels.db");
     if (labels_path) {
         labels_db_init(path_get(labels_path));
@@ -141,8 +143,7 @@ static void menu_init (boot_params_t *boot_params) {
         .interlaced = interlaced ? INTERLACE_HALF : INTERLACE_OFF,
     };
 
-    // 4MB 机器（无扩展包）只用单缓冲，省下 614KB 给字库和其他数据
-    display_init(resolution, DEPTH_16_BPP, is_memory_expanded() ? 2 : 1, GAMMA_NONE, interlaced ? FILTERS_DISABLED : FILTERS_RESAMPLE);
+    display_init(resolution, DEPTH_16_BPP, 2, GAMMA_NONE, interlaced ? FILTERS_DISABLED : FILTERS_RESAMPLE);
     
     if (menu->settings.pal60_enabled) { // 不能保证硬件 VI 改装能理解此输出
         tv_type_t tv_type = get_tv_type();

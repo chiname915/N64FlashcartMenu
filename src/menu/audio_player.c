@@ -27,6 +27,7 @@
 #define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO  /* 我们使用自己的文件 I/O 回调 */
 #include <dr_libs/dr_flac.h>
+#include "fonts.h"
 
 #define SEEK_PREDECODE_FRAMES   (5)
 #define FLAC_READ_FRAMES       (1152)  /* 每次 wave_read 迭代的采样数 */
@@ -74,7 +75,8 @@ typedef struct {
 
     /* MP3 专用 */
     size_t data_start;
-    uint8_t buffer[MP3_INPUT_BUFFER_SIZE];
+    uint8_t *buffer;
+    size_t buffer_size;
     uint8_t *buffer_ptr;
     size_t buffer_left;
     bool mp3_eof;
@@ -98,6 +100,7 @@ typedef struct {
     waveform_t wave;
     /* SC64SS：MP3 预解码 PCM 环（帧为单位，每帧 channels 个 int16）。 */
     int16_t *mp3_ring;
+    uint32_t mp3_ring_frames;
     uint32_t mp3_ring_r;    /* 消费位置（累计帧数） */
     uint32_t mp3_ring_w;    /* 解码写入位置（累计帧数） */
 } mp3player_t;
@@ -229,7 +232,7 @@ static void mp3_fill_buffer_upto (audio_track_t *t, size_t max_read) {
     }
     t->buffer_ptr = t->buffer;
 
-    size_t room = sizeof(t->buffer) - t->buffer_left;
+    size_t room = t->buffer_size - t->buffer_left;
     if (room > max_read) room = max_read;
     if (room > 0) {
         t->buffer_left += fread(t->buffer + t->buffer_left, 1, room, t->f);
@@ -238,7 +241,7 @@ static void mp3_fill_buffer_upto (audio_track_t *t, size_t max_read) {
 }
 
 static void mp3_fill_buffer (audio_track_t *t) {
-    mp3_fill_buffer_upto(t, sizeof(t->buffer));
+    mp3_fill_buffer_upto(t, t->buffer_size);
 }
 
 static void mp3_calculate_duration (audio_track_t *t, int samples) {
@@ -288,8 +291,8 @@ static bool mp3_ring_decode_one (audio_track_t *t, size_t fill_step) {
                 t->seek_predecode_frames -= 1;
                 memset(t->pcm_buf, 0, (size_t) samples * ch * sizeof(int16_t));
             }
-            uint32_t pos = p->mp3_ring_w % MP3_RING_FRAMES;
-            uint32_t first = MP3_RING_FRAMES - pos;
+            uint32_t pos = p->mp3_ring_w % p->mp3_ring_frames;
+            uint32_t first = p->mp3_ring_frames - pos;
             if (first > (uint32_t) samples) first = (uint32_t) samples;
             memcpy(&p->mp3_ring[pos * ch], t->pcm_buf, (size_t) first * ch * sizeof(int16_t));
             if (first < (uint32_t) samples) {
@@ -320,7 +323,7 @@ static void mp3_ring_pump (uint32_t budget_us) {
     uint32_t t0 = get_ticks();
     for (;;) {
         uint32_t used = p->mp3_ring_w - p->mp3_ring_r;
-        if (used + MP3_MAX_FRAME_FRAMES > MP3_RING_FRAMES) break;   /* 环已满 */
+        if (used + MP3_MAX_FRAME_FRAMES > p->mp3_ring_frames) break;   /* 环已满 */
         if (!mp3_ring_decode_one(&p->current, MP3_PUMP_FILL_STEP)) {
             if (p->current.mp3_eof) break;
         }
@@ -364,7 +367,8 @@ static void track_unload (audio_track_t *t) {
             t->f = NULL;
         }
     }
-    free(t->filebuf);
+    free(t->buffer);
+    t->buffer = NULL;
     t->filebuf = NULL;
     free(t->metadata.cover_art_data);
     t->metadata.cover_art_data = NULL;
@@ -495,6 +499,11 @@ static audioplayer_err_t track_load (audio_track_t *t, char *path, int id3_flags
 
     memset(t, 0, sizeof(*t));
     t->format = detect_format(path);
+    size_t mp3_input_size = MP3_INPUT_BUFFER_SIZE ;
+    t->buffer = malloc(mp3_input_size);
+    if (!t->buffer) return AUDIOPLAYER_ERR_OUT_OF_MEM;
+    t->buffer_size = mp3_input_size;
+
 
     if ((t->f = fopen(path, "rb")) == NULL) {
         return AUDIOPLAYER_ERR_IO;
@@ -503,9 +512,10 @@ static audioplayer_err_t track_load (audio_track_t *t, char *path, int id3_flags
     /* FLAC 受益于缓冲 I/O，因为 dr_flac 在扫描寻址表时会进行
      * 多次小读取。MP3 自行管理读取缓冲区。 */
     if (t->format == AUDIO_FORMAT_FLAC) {
-        t->filebuf = malloc(FLAC_IO_BUFFER_SIZE);
+        size_t flac_buf_size = FLAC_IO_BUFFER_SIZE;
+        t->filebuf = malloc(flac_buf_size);
         if (t->filebuf) {
-            setvbuf(t->f, t->filebuf, _IOFBF, FLAC_IO_BUFFER_SIZE);
+            setvbuf(t->f, t->filebuf, _IOFBF, flac_buf_size);
         }
     } else {
         setbuf(t->f, NULL);
@@ -634,7 +644,7 @@ static void mp3player_wave_read (void *ctx, samplebuffer_t *sbuf, int wpos, int 
         while (wlen > 0) {
             uint32_t avail = p->mp3_ring_w - p->mp3_ring_r;
             if (avail == 0) {
-                if (!mp3_ring_decode_one(t, sizeof(t->buffer))) {
+                if (!mp3_ring_decode_one(t, t->buffer_size)) {
                     /* 曲目结束（或读盘错误）：用静音填满本次请求。 */
                     short *out = (short *)(samplebuffer_append(sbuf, wlen));
                     memset(out, 0, (size_t) wlen * ch * sizeof(short));
@@ -646,8 +656,8 @@ static void mp3player_wave_read (void *ctx, samplebuffer_t *sbuf, int wpos, int 
 
             int take = (avail < (uint32_t) wlen) ? (int) avail : wlen;
             short *out = (short *)(samplebuffer_append(sbuf, take));
-            uint32_t pos = p->mp3_ring_r % MP3_RING_FRAMES;
-            uint32_t first = MP3_RING_FRAMES - pos;
+            uint32_t pos = p->mp3_ring_r % p->mp3_ring_frames;
+            uint32_t first = p->mp3_ring_frames - pos;
             if (first > (uint32_t) take) first = (uint32_t) take;
             memcpy(out, &p->mp3_ring[pos * ch], (size_t) first * ch * sizeof(int16_t));
             if (first < (uint32_t) take) {
@@ -705,7 +715,9 @@ audioplayer_err_t audioplayer_init (void) {
 
     /* SC64SS：MP3 预解码环（32 KiB）。分配失败时 wave_read 自动退回
      * 原来的逐帧解码路径，不影响播放。 */
-    p->mp3_ring = malloc((size_t) MP3_RING_FRAMES * 2 * sizeof(int16_t));
+    p->mp3_ring_frames = fonts_expanded_budget() ? MP3_RING_FRAMES : (MP3_RING_FRAMES / 2);
+    p->mp3_ring = malloc((size_t) p->mp3_ring_frames * 2 * sizeof(int16_t));
+    if (!p->mp3_ring) { free(p); p = NULL; return AUDIOPLAYER_ERR_OUT_OF_MEM; }
     p->mp3_ring_r = 0;
     p->mp3_ring_w = 0;
 

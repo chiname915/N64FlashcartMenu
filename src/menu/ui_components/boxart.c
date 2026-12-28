@@ -133,8 +133,20 @@ component_boxart_t *ui_components_boxart_init_local_for_rom_path(const char *rom
     }
     path_pop(candidate);
     path_push(candidate, (char *)"boxart");
+    if (!directory_exists(path_get(candidate))) {
+        free(filename);
+        path_free(candidate);
+        path_free(source);
+        return NULL;
+    }
     path_push(candidate, filename);
     path_ext_replace(candidate, (char *)"png");
+    if (!file_exists(path_get(candidate))) {
+        free(filename);
+        path_free(candidate);
+        path_free(source);
+        return NULL;
+    }
     component_boxart_t *b = ui_components_boxart_init_png_path(path_get(candidate));
     free(filename);
     path_free(candidate);

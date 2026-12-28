@@ -3,18 +3,17 @@
 #include "fonts.h"
 #include "utils/fs.h"
 
+bool fonts_expanded_budget(void) {
+    return is_memory_expanded();
+}
+
 /**
  * @brief 加载默认字体（支持自定义字体覆盖）
  * @param custom_font_path 自定义字体路径（为 NULL 则使用默认）
  */
 static void load_default_font(char *custom_font_path)
 {
-    // 默认使用系统自带字体（rom 分区内）
     char *font_path = "rom:/default.font64";
-    //if (is_memory_expanded()) 
-    {
-        //font_path = "rom:/default_8M.font64";//大字库
-    } 
 
     // 如果传入了自定义字体路径，且文件存在 → 使用自定义字体
     if (custom_font_path && file_exists(custom_font_path))

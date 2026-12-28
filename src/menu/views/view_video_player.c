@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include "../fonts.h"
 
 /* =========================
    常量定义（和音乐播放器完全一致）
@@ -470,7 +471,7 @@ static int choose_decode_ahead_pics(int w, int h, bool is_h264) {
     size_t frame_bytes = (size_t)w * (size_t)h * 3 / 2;
 
     const size_t reserve = is_h264 ? (1024 * 1024) : (768 * 1024);
-    const int max_pics = is_memory_expanded() ? 24 : 3;
+    const int max_pics = fonts_expanded_budget() ? 24 : 3;
 
     if (frame_bytes == 0 || free_bytes <= reserve) {
         return 1;
@@ -598,7 +599,9 @@ void view_video_player_init(menu_t *menu) {
 
     video_ctrl = NULL;
 
-    gameinfo_init();
+    if (fonts_expanded_budget()) {
+        gameinfo_init();
+    }
     path_t *labels_path = path_init(menu->storage_prefix, "/menu/labels.db");
     if (labels_path) {
         labels_db_init(path_get(labels_path));

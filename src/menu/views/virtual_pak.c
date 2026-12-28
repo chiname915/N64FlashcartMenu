@@ -18,6 +18,7 @@
 
 #include <dir.h>
 #include <libdragon.h>
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,7 +84,26 @@ static int list_hidden = 0;         // 未命名空记忆卡不列入列表
 static char list_keep[24];          // 重建列表后要保持选中的记忆卡
 static bool list_screen = true;
 
-static side_t sides[2] __attribute__((aligned(16)));
+static side_t *sides = NULL;
+static uint8_t *check_buf = NULL;
+
+/* 只在进入手柄记忆卡管理器时分配，离开时释放（约 100KB）。 */
+static bool virtual_pak_buffers_alloc (void) {
+    if (!sides) sides = memalign(16, sizeof(side_t) * 2);
+    if (sides) memset(sides, 0, sizeof(side_t) * 2);
+    if (!check_buf) check_buf = memalign(16, PAK_LEN);
+    if (!sides || !check_buf) {
+        free(sides); sides = NULL;
+        free(check_buf); check_buf = NULL;
+        return false;
+    }
+    return true;
+}
+
+static void virtual_pak_buffers_free (void) {
+    free(sides); sides = NULL;
+    free(check_buf); check_buf = NULL;
+}
 static char vpath[160];
 static char vlabel[LABEL_LEN];
 static uint64_t vcode = 0;          // 游戏的校验码，用于新建镜像
@@ -595,7 +615,6 @@ static bool real_backup (menu_t *menu, char *why, size_t len) {
 // 删除时最先写），然后读回整个存储体并比对
 static bool real_commit (const bool *changed, bool dir_first, char *why, size_t len) {
     side_t *rs = &sides[SIDE_REAL];
-    static uint8_t check[PAK_LEN] __attribute__((aligned(16)));
     for (int pass = 0; pass < 2; pass++) {
         for (int p = 0; p < 128; p++) {
             bool table = (p >= 3) && (p < FIRST_DATA_PAGE);
@@ -610,8 +629,8 @@ static bool real_commit (const bool *changed, bool dir_first, char *why, size_t 
             }
         }
     }
-    int got = cpak_read((joypad_port_t) port, 0, 0, check, PAK_LEN);
-    if ((got != PAK_LEN) || (memcmp(check, rs->img, PAK_LEN) != 0)) {
+    int got = cpak_read((joypad_port_t) port, 0, 0, check_buf, PAK_LEN);
+    if ((got != PAK_LEN) || (memcmp(check_buf, rs->img, PAK_LEN) != 0)) {
         snprintf(why, len, "端口 %d 的手柄记忆卡读回的内容与写入的内容不一致。%s%s", port + 1,
                  backup_name[0] ? " 原始内容的备份位于 " : "", backup_name[0] ? backup_name : "");
         return false;
@@ -1317,6 +1336,10 @@ static void draw (menu_t *menu, surface_t *d) {
 
 
 void view_virtual_pak_init (menu_t *menu) {
+    if (!virtual_pak_buffers_alloc()) {
+        menu_show_error(menu, "内存不足，无法打开手柄记忆卡管理器");
+        return;
+    }
     ask = ASK_NONE;
     message_on = false;
     leave_after_message = false;
@@ -1365,4 +1388,8 @@ void view_virtual_pak_display (menu_t *menu, surface_t *display) {
     process(menu);
 
     draw(menu, display);
+
+    if (menu->next_mode != MENU_MODE_VIRTUAL_PAK) {
+        virtual_pak_buffers_free();
+    }
 }

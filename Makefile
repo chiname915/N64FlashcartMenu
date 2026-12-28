@@ -164,7 +164,6 @@ FILESYSTEM = \
 
 $(MINIZ_OBJS): N64_CFLAGS+=-Wno-unused-function -fcompare-debug-second
 $(SPNG_OBJS): N64_CFLAGS+=-DSPNG_USE_MINIZ -fcompare-debug-second
-#$(FILESYSTEM_DIR)/default_8M.font64: MKFONT_FLAGS+=--compress 1 --outline 1 --size 13 --charset $(ASSETS_DIR)/fonts/cn_8M.txt --ellipsis 2026,1
 $(FILESYSTEM_DIR)/default.font64: MKFONT_FLAGS+=--compress 1 --outline 1 --size 13 --charset $(ASSETS_DIR)/fonts/charset.txt --ellipsis 2026,1
 #$(FILESYSTEM_DIR)/SourceHanSansHWHC-VF.font64: MKFONT_FLAGS+=--compress 1 --outline 1 --size 13 --charset $(ASSETS_DIR)/fonts/cn.txt --ellipsis 2026,1
 #$(FILESYSTEM_DIR)/WenQuanYi_12px.font64: MKFONT_FLAGS+=--compress 1 --outline 1 --size 13 --charset $(ASSETS_DIR)/fonts/cn.txt --ellipsis 2026,1
@@ -173,6 +172,7 @@ $(FILESYSTEM_DIR)/default.font64: MKFONT_FLAGS+=--compress 1 --outline 1 --size 
 $(FILESYSTEM_DIR)/menu/sounds/%.wav64: AUDIOCONV_FLAGS=--wav-compress 1
 
 $(@info $(shell mkdir -p ./$(FILESYSTEM_DIR) &> /dev/null))
+
 
 $(FILESYSTEM_DIR)/%.font64: $(ASSETS_DIR)/fonts/%.ttf
 	@echo "    [FONT] $@"

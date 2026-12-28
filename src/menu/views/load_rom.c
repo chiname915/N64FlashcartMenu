@@ -32,6 +32,7 @@ extern int sc64_ll_set_config (int cfg, uint32_t value);
 #define SC64SS_LL_OK                    (0)
 #define SC64SS_CFG_ID_ROM_EXTENDED_ENABLE (14)
 #include <errno.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -351,16 +352,27 @@ static void draw_states_progress (float progress) {
     }
 }
 
-static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_cart, bool borrowed, void (*progress)(float)) {
+typedef struct {
+    uint32_t maps[SC64SS_SLOT_MAPS_LEN / 4];
+    uint32_t index[1024];
+    uint32_t table[4 + 3 * SC64SS_SD_RUNS_MAX];
+    uint32_t head[128];
+    uint32_t fhdr[1024];
+    uint32_t chdr[1024];
+    uint8_t occ[SC64SS_CARD_SLOTS_MAX];
+    int64_t sizes[SC64SS_CARD_SLOTS_MAX];
+} __attribute__((aligned(16))) sc64ss_state_work_t;
+
+static void sc64ss_prepare_state_files_impl (menu_t *menu, uint32_t *cfg, uint32_t n_cart, bool borrowed, void (*progress)(float), sc64ss_state_work_t *work) {
     (void) borrowed;   // 两种布局使用同一种槽布局和同一种文件大小（Slow motion 可自由切换）
-    static uint32_t maps[SC64SS_SLOT_MAPS_LEN / 4] __attribute__((aligned(16)));
-    static uint32_t index[1024] __attribute__((aligned(16)));
-    static uint32_t table[4 + 3 * SC64SS_SD_RUNS_MAX] __attribute__((aligned(16)));
-    static uint32_t head[128] __attribute__((aligned(16)));
-    static uint32_t fhdr[1024] __attribute__((aligned(16)));
-    static uint32_t chdr[1024] __attribute__((aligned(16)));
-    static uint8_t occ[SC64SS_CARD_SLOTS_MAX];
-    static int64_t sizes[SC64SS_CARD_SLOTS_MAX];
+    uint32_t *maps = work->maps;
+    uint32_t *index = work->index;
+    uint32_t *table = work->table;
+    uint32_t *head = work->head;
+    uint32_t *fhdr = work->fhdr;
+    uint32_t *chdr = work->chdr;
+    uint8_t *occ = work->occ;
+    int64_t *sizes = work->sizes;
     const uint32_t file_size = SC64SS_STATE_FILE_SIZE_B, file_sectors = SC64SS_SD_FILE_SECTORS_B;
     uint64_t check_code = (uint64_t) menu->load.rom_info.check_code;
     uint32_t crc1 = (uint32_t) (check_code >> 32), crc2 = (uint32_t) (check_code & 0xFFFFFFFFULL);
@@ -381,9 +393,9 @@ static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_
     if ((spare < 1) || (spare > 64)) {
         spare = 6;
     }
-    memset(index, 0, sizeof(index));
-    memset(occ, 0, sizeof(occ));
-    memset(maps, 0, sizeof(maps));
+    memset(index, 0, sizeof(work->index));
+    memset(occ, 0, sizeof(work->occ));
+    memset(maps, 0, sizeof(work->maps));
     maps[0] = SC64SS_SLM_MAGIC;
     for (uint32_t i = 0; i < SC64SS_CARD_SLOTS_MAX; i++) {
         sizes[i] = -1;
@@ -499,8 +511,8 @@ static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_
         if (!base) {
             continue;
         }
-        data_cache_hit_writeback_invalidate(chdr, sizeof(chdr));
-        dma_read(chdr, base, sizeof(chdr));
+        data_cache_hit_writeback_invalidate(chdr, sizeof(work->chdr));
+        dma_read(chdr, base, sizeof(work->chdr));
         if ((chdr[0] != SC64SS_STATE_MAGIC) || (chdr[1] < 2) || (chdr[5] != crc1) || (chdr[6] != crc2)) {
             continue;
         }
@@ -515,7 +527,7 @@ static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_
             sc64ss_card_name(name, sizeof(name), crc1, crc2, i);
             path_t *file = path_clone(dir);
             path_push(file, name);
-            bool same = sc64ss_card_head(path_get(file), fhdr, sizeof(fhdr)) && (memcmp(fhdr, chdr, sizeof(fhdr)) == 0);
+            bool same = sc64ss_card_head(path_get(file), fhdr, sizeof(work->fhdr)) && (memcmp(fhdr, chdr, sizeof(work->fhdr)) == 0);
             path_free(file);
             if (!same) {
                 continue;
@@ -535,8 +547,8 @@ static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_
         // 卡带直连：将各表写入暂存镜像，以及 FreeCam 临时文件
         // （<checkcode>.stx，一个不属于任何槽的状态文件：其标记将其命名为槽
         // SC64SS_CD_SCRATCH_N）及其运行表
-        memcpy(sc64ss_cd_stage + SC64SS_CD_OFF(SC64SS_CD_MAPS_PI), maps, sizeof(maps));
-        memcpy(sc64ss_cd_stage + SC64SS_CD_OFF(SC64SS_CD_INDEX_PI), index, sizeof(index));
+        memcpy(sc64ss_cd_stage + SC64SS_CD_OFF(SC64SS_CD_MAPS_PI), maps, sizeof(work->maps));
+        memcpy(sc64ss_cd_stage + SC64SS_CD_OFF(SC64SS_CD_INDEX_PI), index, sizeof(work->index));
         snprintf(name, sizeof(name), "%08lX%08lX.stx", (unsigned long) crc1, (unsigned long) crc2);
         path_t *file = path_clone(dir);
         path_push(file, name);
@@ -560,7 +572,7 @@ static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_
             if ((have < (int64_t) (2 * 512 * SC64SS_CD_STASH_SECTORS)) && (file_allocate(path_get(file), 2 * 512 * SC64SS_CD_STASH_SECTORS) != 0)) {
                 break;
             }
-            memset(table, 0, sizeof(table));
+            memset(table, 0, sizeof(work->table));
             if (sc64ss_file_runs(path_get(file), table, &total, 2 * SC64SS_CD_STASH_SECTORS)) {
                 for (uint32_t r = 0; r < table[1]; r++) {
                     if (table[3 + 3 * r + 2] >= SC64SS_CD_STASH_SECTORS) {
@@ -582,10 +594,10 @@ static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_
         debugf("SC64SS: card-direct: stash file %s %s\n", path_get(file), stash_sec ? "ready" : "NOT AVAILABLE (no contiguous run)");
         path_free(file);
     } else {
-        data_cache_hit_writeback(maps, sizeof(maps));
-        dma_write(maps, SC64SS_SLOT_MAPS_PI, sizeof(maps));
-        data_cache_hit_writeback(index, sizeof(index));
-        dma_write(index, SC64SS_SLOT_INDEX_PI, sizeof(index));
+        data_cache_hit_writeback(maps, sizeof(work->maps));
+        dma_write(maps, SC64SS_SLOT_MAPS_PI, sizeof(work->maps));
+        data_cache_hit_writeback(index, sizeof(work->index));
+        dma_write(index, SC64SS_SLOT_INDEX_PI, sizeof(work->index));
     }
     cfg[45] = N;
     cfg[46] = resume;
@@ -626,6 +638,13 @@ static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_
 // 读取任何数据（定位到扇区中部会读取该扇区：每个槽文件 256 次读取，
 // 截图文件 2048 次，每次启动每个槽耗时约三分之一秒）。大文件只有在
 // 不超过 SC64SS_SD_RUNS_MAX 个片段时才能容纳：更碎片化时返回 false。
+static void sc64ss_prepare_state_files (menu_t *menu, uint32_t *cfg, uint32_t n_cart, bool borrowed, void (*progress)(float)) {
+    sc64ss_state_work_t *work = memalign(16, sizeof(*work));
+    if (!work) return;
+    sc64ss_prepare_state_files_impl(menu, cfg, n_cart, borrowed, progress, work);
+    free(work);
+}
+
 static bool sc64ss_fil_runs (FIL *fil, uint32_t *table, uint32_t *total, uint32_t max_sectors) {
     uint32_t n = 0;
     bool ok = true;
@@ -703,7 +722,7 @@ static void sc64ss_shot_header_init (uint32_t *hdr, uint32_t crc1, uint32_t crc2
 // 其以扇区为单位的大小，不存在时返回 0
 static uint32_t __attribute__((unused)) sc64ss_prepare_shot_file (menu_t *menu, uint32_t *cfg) {
     static uint32_t table[4 + 3 * SC64SS_SD_RUNS_MAX] __attribute__((aligned(16)));
-    static uint32_t hdr[1024] __attribute__((aligned(16)));
+    uint32_t hdr[1024] __attribute__((aligned(16)));
     uint64_t check_code = (uint64_t) menu->load.rom_info.check_code;
     uint32_t crc1 = (uint32_t) (check_code >> 32);
     uint32_t crc2 = (uint32_t) (check_code & 0xFFFFFFFFULL);
@@ -801,7 +820,7 @@ static uint32_t __attribute__((unused)) sc64ss_prepare_shot_file (menu_t *menu, 
 
 // 将上一款游戏的截图从待处理文件移出，放入该游戏的文件夹
 void sc64ss_shots_finish (const char *storage_prefix) {
-    static uint32_t hdr[1024] __attribute__((aligned(16)));
+    uint32_t hdr[1024] __attribute__((aligned(16)));
     char owner[80];
     path_t *file = path_init((char *) storage_prefix, SC64SS_SHOTS_DIR);
     path_push(file, SC64SS_SHOTS_FILE);
@@ -998,7 +1017,8 @@ static uint8_t sc64ss_pak_data_crc (const uint8_t *d) {
 // 到卡带内存的 SC64SS_VPAK_PI，其后紧跟其运行表。true = hook 可以
 // 启用该 pak（cfg 的 spare 第 2 位）。
 static bool sc64ss_prepare_pak (menu_t *menu) {
-    static uint8_t img[SC64SS_VPAK_LEN] __attribute__((aligned(16)));
+    uint8_t *img = memalign(16, SC64SS_VPAK_LEN);
+    if (!img) return false;
     static uint32_t table[4 + 3 * SC64SS_SD_RUNS_MAX] __attribute__((aligned(16)));
     uint64_t check_code = (uint64_t) menu->load.rom_info.check_code;
     uint32_t crc1 = (uint32_t) (check_code >> 32);
@@ -1047,12 +1067,12 @@ static bool sc64ss_prepare_pak (menu_t *menu) {
         memset(table, 0, sizeof(table));
         ok = sc64ss_state_file_runs(fp, table, &total, SC64SS_VPAK_LEN / 512);
         if (ok && (total >= SC64SS_VPAK_LEN / 512)) {
-            data_cache_hit_writeback(img, sizeof(img));
-            dma_write(img, SC64SS_VPAK_PI, sizeof(img));
+            data_cache_hit_writeback(img, SC64SS_VPAK_LEN);
+            dma_write(img, SC64SS_VPAK_PI, SC64SS_VPAK_LEN);
             data_cache_hit_writeback(table, sizeof(table));
             dma_write(table, SC64SS_VPAK_PI + SC64SS_VPAK_LEN, sizeof(table));
             // 各块 CRC，每块一个字，供借用模式服务器的读取使用
-            static uint32_t crcs[SC64SS_VPAK_LEN / 32] __attribute__((aligned(16)));
+            uint32_t crcs[SC64SS_VPAK_LEN / 32] __attribute__((aligned(16)));
             for (uint32_t b = 0; b < SC64SS_VPAK_LEN / 32; b++) {
                 crcs[b] = sc64ss_pak_data_crc(img + b * 32);
             }
@@ -1077,6 +1097,7 @@ static bool sc64ss_prepare_pak (menu_t *menu) {
     }
     path_free(file);
     path_free(dir);
+    free(img);
     return ok;
 }
 
@@ -1106,12 +1127,26 @@ static bool launch_without_shadow_cpak = false;
 static bool boot_without_cheats = false;
 static bool show_autoload_message = false;          // SC64SS：“Set ROM to autoload”之后的框
 static surface_t *preview_image = NULL;
+static bool preview_image_is_label = false;
 static component_boxart_t *preview_decoder = NULL;
 static bool preview_decoder_local = false;
 static bool preview_decoder_screenshot = false;
 static int preview_priority_rank = -1;
 static int preview_active_rank = -1;
 static bool preview_init_pending = false;
+static char *preview_boxart_rom_key = NULL;
+static bool preview_local_boxart_absent = false;
+static bool preview_default_boxart_absent = false;
+
+static void preview_boxart_cache_prepare(menu_t *menu) {
+    const char *rp = menu->load.rom_path ? path_get(menu->load.rom_path) : "";
+    if (!preview_boxart_rom_key || strcmp(preview_boxart_rom_key, rp) != 0) {
+        free(preview_boxart_rom_key);
+        preview_boxart_rom_key = strdup(rp);
+        preview_local_boxart_absent = false;
+        preview_default_boxart_absent = false;
+    }
+}
 static char *rom_filename = NULL;
 static char gameinfo_signature[9];
 static uint32_t preview_label_id;
@@ -1564,6 +1599,7 @@ static void free_preview_image(void) {
         free(preview_image);
         preview_image = NULL;
     }
+    preview_image_is_label = false;
 }
 
 static void free_preview_decoder(void) {
@@ -1594,6 +1630,7 @@ static bool load_label_preview(menu_t *menu) {
         return false;
     }
     preview_image = image;
+    preview_image_is_label = true;
     return true;
 }
 
@@ -1704,18 +1741,25 @@ static bool start_screenshot_preview(menu_t *menu) {
 
 static bool start_preview_source(menu_t *menu, preview_source_t source, int rank) {
     if (source == PREVIEW_SOURCE_BOXART) {
-        preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
-        if (preview_decoder) {
-            preview_decoder_local = true;
-            preview_decoder_screenshot = false;
-            preview_priority_rank = rank;
-            preview_active_rank = rank;
-            return true;
+        preview_boxart_cache_prepare(menu);
+        if (!preview_local_boxart_absent) {
+            preview_decoder = ui_components_boxart_init_local_for_rom_path(path_get(menu->load.rom_path));
+            if (preview_decoder) {
+                preview_decoder_local = true;
+                preview_decoder_screenshot = false;
+                preview_priority_rank = rank;
+                preview_active_rank = rank;
+                return true;
+            }
+            preview_local_boxart_absent = true;
         }
-        if (start_default_preview(menu)) {
-            preview_priority_rank = rank;
-            preview_active_rank = rank;
-            return true;
+        if (!preview_default_boxart_absent) {
+            if (start_default_preview(menu)) {
+                preview_priority_rank = rank;
+                preview_active_rank = rank;
+                return true;
+            }
+            preview_default_boxart_absent = true;
         }
     } else if (source == PREVIEW_SOURCE_SCREENSHOT) {
         if (start_screenshot_preview(menu)) {
@@ -1745,10 +1789,13 @@ static bool start_preview_from_rank(menu_t *menu, int start_rank) {
 }
 
 static void preview_continue_after(menu_t *menu, int rank, bool was_local) {
-    if (was_local && start_default_preview(menu)) {
-        preview_priority_rank = rank;
-        preview_active_rank = rank;
-        return;
+    if (was_local && !preview_default_boxart_absent) {
+        if (start_default_preview(menu)) {
+            preview_priority_rank = rank;
+            preview_active_rank = rank;
+            return;
+        }
+        preview_default_boxart_absent = true;
     }
     start_preview_from_rank(menu, rank + 1);
 }
@@ -1765,6 +1812,10 @@ static void load_gameinfo_signature(menu_t *menu) {
 
 static void load_initial_preview(menu_t *menu) {
     clear_preview();
+    free(preview_boxart_rom_key);
+    preview_boxart_rom_key = NULL;
+    preview_local_boxart_absent = false;
+    preview_default_boxart_absent = false;
 
     if (menu->load.rom_path) {
         if (menu->settings.preview_enabled) {
@@ -1809,6 +1860,7 @@ static void refresh_preview(menu_t *menu) {
         if (preview_decoder->image) {
             free_preview_image();
             preview_image = preview_decoder->image;
+            preview_image_is_label = false;
             preview_decoder->image = NULL;
         }
         free_preview_decoder();
@@ -2309,8 +2361,8 @@ static void draw (menu_t *menu, surface_t *d) {
 
 
         if (preview_image && preview_image->width > 0 && preview_image->height > 0) {
-            float scale = (float)BOXART_WIDTH_MAX / preview_image->width;
-            int disp_w = BOXART_WIDTH_MAX;
+            int disp_w = preview_image_is_label ? LABELS_PREVIEW_DISPLAY_WIDTH : BOXART_WIDTH_MAX;
+            float scale = (float)disp_w / preview_image->width;
             int disp_h = (int)(preview_image->height * scale + 0.5f);
             int center_x = BOXART_X + BOXART_WIDTH / 2;
             int bottom_y = BOXART_Y + BOXART_HEIGHT;
@@ -2999,17 +3051,23 @@ static void load (menu_t *menu) {
                                 // 监视器，由向量页门控从卡带就地运行
                                 const uint32_t *mon = sc64ss_monitor_blob;
                                 uint32_t mon_size = sc64ss_monitor_blob_size;
-                                static uint32_t sc64ss_monitor_copy[SC64SS_MONITOR_LEN / 4] __attribute__((aligned(16)));
+                                uint32_t *mon_copy = NULL;
+
                                 if (ce_scratch_hi) {
+                                    mon_copy = memalign(16, SC64SS_MONITOR_LEN);
+                                    if (!mon_copy) {
+                                        mon_size = 0;
+                                    } else {
                                     // 相同的代码，但寄存器暂存区位于 0x2A8：将不同的字
                                     // 应用到副本上（hook_blob.c，由 build.sh 生成）。
                                     // 黄金眼 007 的 TLB 重填处理程序位于 0x000..0x07F，
                                     // 绝不能使用默认暂存区（0x010）或 iQue 监视器的暂存区。
-                                    memcpy(sc64ss_monitor_copy, sc64ss_monitor_blob, sc64ss_monitor_blob_size);
+                                    memcpy(mon_copy, sc64ss_monitor_blob, sc64ss_monitor_blob_size);
                                     for (uint32_t i = 0; i < sc64ss_monitor_hi_patch_pairs; i++) {
-                                        sc64ss_monitor_copy[sc64ss_monitor_hi_patch[2 * i]] = sc64ss_monitor_hi_patch[2 * i + 1];
+                                        mon_copy[sc64ss_monitor_hi_patch[2 * i]] = sc64ss_monitor_hi_patch[2 * i + 1];
                                     }
-                                    mon = sc64ss_monitor_copy;
+                                    mon = mon_copy;
+                                    }
                                 } else if (sc64ss_ique_lib) {
                                     // 0x240 门控布局：安装器把门控装到 0x240（避开神游 __osBb* 启动参数与 Acclaim 启动数据 0x35C..0x3BC）
                                     mon = sc64ss_monitor_iq_blob;
@@ -3026,6 +3084,7 @@ static void load (menu_t *menu) {
                                     data_cache_hit_writeback(sc64ss_vihist, sizeof(sc64ss_vihist));
                                     dma_write(sc64ss_vihist, 0x1FFE0EE0UL, sizeof(sc64ss_vihist));
                                 }
+                                free(mon_copy);
                             }
                         }
                     }

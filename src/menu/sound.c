@@ -13,6 +13,7 @@
 #include "path.h"
 #include "sound.h"
 #include "utils/fs.h"
+#include "fonts.h"
 
 #define DEFAULT_FREQUENCY   (44100)
 #define NUM_BUFFERS         (4)
@@ -23,7 +24,7 @@
  * 8MB 用原来的 4（约 160ms，8 个内部缓冲）；
  * 4MB 缩短到 60ms（3 个内部缓冲），音频池从约 28KB 降到约 11KB。 */
 static float sound_audio_latency (void) {
-    return is_memory_expanded() ? (float)NUM_BUFFERS : AUDIO_INIT_LATENCY_MS(60);
+    return (float)NUM_BUFFERS;// : AUDIO_INIT_LATENCY_MS(60);
 }
 
 static wav64_t sfx_cursor, sfx_error, sfx_enter, sfx_exit, sfx_setting;

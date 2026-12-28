@@ -7,6 +7,8 @@
 #ifndef FONTS_H__
 #define FONTS_H__
 
+#include <stdbool.h>
+
 /**
  * @brief 字体类型枚举
  * 
@@ -39,5 +41,10 @@ typedef enum {
  * @param custom_font_path 自定义字体文件路径
  */
 void fonts_init(char *custom_font_path);
+
+/**
+ * @brief 是否可以使用 8MB 级别的缓存预算（检测到 Expansion Pak）。
+ */
+bool fonts_expanded_budget(void);
 
 #endif /* FONTS_H__ */

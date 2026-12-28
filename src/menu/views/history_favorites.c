@@ -50,10 +50,12 @@ typedef struct {
     char *key;
     surface_t *img;
     bool is_screenshot;
+    bool is_label;
 } hf_preview_cache_entry_t;
 
 static surface_t *hf_preview_image = NULL;
 static bool hf_preview_image_is_screenshot = false;
+static bool hf_preview_image_is_label = false;
 static char *hf_preview_shown_key = NULL;
 static char *hf_preview_loading_key = NULL;
 static bool hf_preview_loading = false;
@@ -152,10 +154,11 @@ static surface_t *hf_label_image (const char *rom_path) {
     return image;
 }
 
-static surface_t *hf_cache_find (const char *key, bool *is_screenshot) {
+static surface_t *hf_cache_find (const char *key, bool *is_screenshot, bool *is_label) {
     for (int i = 0; i < HF_PREVIEW_CACHE_MAX; i++) {
         if (hf_preview_cache[i].img && hf_key_equal(hf_preview_cache[i].key, key)) {
             if (is_screenshot) *is_screenshot = hf_preview_cache[i].is_screenshot;
+            if (is_label) *is_label = hf_preview_cache[i].is_label;
             return hf_preview_cache[i].img;
         }
     }
@@ -168,6 +171,7 @@ static void hf_cache_clear (void) {
             if (hf_preview_cache[i].img == hf_preview_image) {
                 hf_preview_image = NULL;
                 hf_preview_image_is_screenshot = false;
+                hf_preview_image_is_label = false;
             }
             surface_free(hf_preview_cache[i].img);
             free(hf_preview_cache[i].img);
@@ -179,7 +183,7 @@ static void hf_cache_clear (void) {
     hf_preview_cache_next = 0;
 }
 
-static void hf_cache_store (const char *key, surface_t *image, bool is_screenshot) {
+static void hf_cache_store (const char *key, surface_t *image, bool is_screenshot, bool is_label) {
     if (!image || !key) {
         if (image) {
             surface_free(image);
@@ -195,6 +199,7 @@ static void hf_cache_store (const char *key, surface_t *image, bool is_screensho
         if (hf_preview_cache[slot].img == hf_preview_image) {
             hf_preview_image = NULL;
             hf_preview_image_is_screenshot = false;
+            hf_preview_image_is_label = false;
         }
         surface_free(hf_preview_cache[slot].img);
         free(hf_preview_cache[slot].img);
@@ -204,8 +209,10 @@ static void hf_cache_store (const char *key, surface_t *image, bool is_screensho
     hf_preview_cache[slot].key = strdup(key);
     hf_preview_cache[slot].img = image;
     hf_preview_cache[slot].is_screenshot = is_screenshot;
+    hf_preview_cache[slot].is_label = is_label;
     hf_preview_image = image;
     hf_preview_image_is_screenshot = is_screenshot;
+    hf_preview_image_is_label = is_label;
     hf_key_assign(&hf_preview_shown_key, key);
 }
 
@@ -222,6 +229,7 @@ static void hf_preview_abort_loading (void) {
 static void hf_preview_mark_failed (const char *key) {
     hf_preview_image = NULL;
     hf_preview_image_is_screenshot = false;
+    hf_preview_image_is_label = false;
     hf_key_assign(&hf_preview_shown_key, NULL);
     hf_key_assign(&hf_preview_failed_key, key);
 }
@@ -264,7 +272,7 @@ static void hf_start_sources (menu_t *menu, const char *key, int start_rank) {
         } else if (source == PREVIEW_SOURCE_LABEL) {
             surface_t *label = hf_label_image(key);
             if (label) {
-                hf_cache_store(key, label, false);
+                hf_cache_store(key, label, false, true);
                 return;
             }
         }
@@ -291,7 +299,7 @@ static void hf_preview_callback (png_err_t err, surface_t *decoded_image, void *
     hf_preview_loading_screenshot = false;
 
     if ((err == PNG_OK) && decoded_image) {
-        hf_cache_store(key, decoded_image, is_screenshot);
+        hf_cache_store(key, decoded_image, is_screenshot, false);
         free(key);
         return;
     }
@@ -303,6 +311,7 @@ static void hf_preview_callback (png_err_t err, surface_t *decoded_image, void *
         // 当前来源失败：按优先级继续尝试下一个来源
         hf_preview_image = NULL;
         hf_preview_image_is_screenshot = false;
+        hf_preview_image_is_label = false;
         hf_key_assign(&hf_preview_shown_key, NULL);
         hf_start_sources(menu, key, rank + 1);
     }
@@ -314,6 +323,7 @@ static void hf_preview_reset_all (void) {
     hf_cache_clear();
     hf_preview_image = NULL;
     hf_preview_image_is_screenshot = false;
+    hf_preview_image_is_label = false;
     hf_key_assign(&hf_preview_shown_key, NULL);
     hf_key_assign(&hf_preview_rest_key, NULL);
     hf_preview_rest = 0;
@@ -324,6 +334,7 @@ static void hf_preview_begin_tab (void) {
     hf_preview_abort_loading();
     hf_preview_image = NULL;
     hf_preview_image_is_screenshot = false;
+    hf_preview_image_is_label = false;
     hf_key_assign(&hf_preview_shown_key, NULL);
     hf_key_assign(&hf_preview_rest_key, NULL);
     hf_preview_rest = 0;
@@ -348,6 +359,7 @@ static void hf_preview_follow (menu_t *menu) {
         hf_preview_abort_loading();
         hf_preview_image = NULL;
         hf_preview_image_is_screenshot = false;
+        hf_preview_image_is_label = false;
         hf_key_assign(&hf_preview_shown_key, NULL);
         hf_key_assign(&hf_preview_rest_key, NULL);
         hf_preview_rest = 0;
@@ -364,11 +376,13 @@ static void hf_preview_follow (menu_t *menu) {
     }
 
     bool cached_shot = false;
-    surface_t *cached = hf_cache_find(key, &cached_shot);
+    bool cached_label = false;
+    surface_t *cached = hf_cache_find(key, &cached_shot, &cached_label);
     if (cached) {
         hf_preview_abort_loading();
         hf_preview_image = cached;
         hf_preview_image_is_screenshot = cached_shot;
+        hf_preview_image_is_label = cached_label;
         hf_key_assign(&hf_preview_shown_key, key);
         return;
     }
@@ -380,6 +394,7 @@ static void hf_preview_follow (menu_t *menu) {
     if (hf_key_equal(hf_preview_failed_key, key)) {
         hf_preview_image = NULL;
         hf_preview_image_is_screenshot = false;
+        hf_preview_image_is_label = false;
         hf_key_assign(&hf_preview_shown_key, NULL);
         return;
     }
@@ -395,6 +410,7 @@ static void hf_preview_follow (menu_t *menu) {
     hf_preview_rest = 0;
     hf_preview_image = NULL;
     hf_preview_image_is_screenshot = false;
+    hf_preview_image_is_label = false;
     hf_key_assign(&hf_preview_shown_key, NULL);
     hf_start_sources(menu, key, 0);
 }
@@ -404,8 +420,8 @@ static void hf_preview_draw (void) {
         return;
     }
 
-    float scale = (float) BOXART_WIDTH_MAX / hf_preview_image->width;
-    int disp_w = BOXART_WIDTH_MAX;
+    int disp_w = hf_preview_image_is_label ? LABELS_PREVIEW_DISPLAY_WIDTH : BOXART_WIDTH_MAX;
+    float scale = (float) disp_w / hf_preview_image->width;
     int disp_h = (int)(hf_preview_image->height * scale + 0.5f);
     int center_x = BOXART_X + BOXART_WIDTH / 2;
     int bottom_y = BOXART_Y + BOXART_HEIGHT;

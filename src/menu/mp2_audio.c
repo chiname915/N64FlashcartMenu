@@ -18,6 +18,7 @@
 #include <math.h>
 
 #include "mp2_audio.h"
+#include "fonts.h"
 
 /* ---- libdragon 内置 pl_mpeg 的低层 API 声明（仅声明，实现位于 libdragon.a） ---- */
 typedef struct plm_buffer_t plm_buffer_t;
@@ -323,7 +324,7 @@ mp2_audio_t *mp2_audio_open(const char *path) {
         return NULL;
     }
 
-    const bool expanded = is_memory_expanded();
+    const bool expanded = fonts_expanded_budget();
     audio->io_chunk_size = MP2_IO_CHUNK_SIZE;
     audio->io_buf = malloc(audio->io_chunk_size);
     if (!audio->io_buf) goto fail;

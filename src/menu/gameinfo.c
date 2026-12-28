@@ -20,11 +20,31 @@ static size_t entry_count;
 static size_t entry_capacity;
 static gameinfo_t region_fallback;
 
+/* 所有条目共享同一组去重字符串，避免 4MB 下重复的开发商/发行商/类型占用多份内存。 */
+static char **unique_strings;
+static size_t unique_count;
+static size_t unique_capacity;
+
+static const char *intern_string(const char *s) {
+    if (!s) s = "";
+    for (size_t i = 0; i < unique_count; i++) {
+        if (strcmp(unique_strings[i], s) == 0) return unique_strings[i];
+    }
+    if (unique_count == unique_capacity) {
+        size_t new_capacity = unique_capacity ? unique_capacity * 2 : 256;
+        char **grown = realloc(unique_strings, new_capacity * sizeof(*unique_strings));
+        if (!grown) return NULL;
+        unique_strings = grown;
+        unique_capacity = new_capacity;
+    }
+    char *copy = strdup(s);
+    if (!copy) return NULL;
+    unique_strings[unique_count++] = copy;
+    return copy;
+}
+
 static void free_info(gameinfo_t *info) {
-    free((void *)info->developers);
-    free((void *)info->publishers);
-    free((void *)info->release);
-    free((void *)info->genre);
+    /* 字符串在 unique_strings 里统一释放。 */
     memset(info, 0, sizeof(*info));
 }
 
@@ -36,6 +56,13 @@ void gameinfo_free(void) {
     entries = NULL;
     entry_count = 0;
     entry_capacity = 0;
+    for (size_t i = 0; i < unique_count; i++) {
+        free(unique_strings[i]);
+    }
+    free(unique_strings);
+    unique_strings = NULL;
+    unique_count = 0;
+    unique_capacity = 0;
     memset(&region_fallback, 0, sizeof(region_fallback));
 }
 
@@ -69,6 +96,28 @@ static bool load_file(const char *path) {
     if (!file) return false;
 
     char line[512];
+    /* 先统计有效条目数，按精确数量分配 entries（避免多分配一倍容量）。 */
+    size_t expected = 0;
+    while (fgets(line, sizeof(line), file)) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        char *cursor = line;
+        char *key = next_field(&cursor);
+        size_t key_length = strlen(key);
+        if (key_length == 4 || key_length == 8) expected++;
+    }
+    if (fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return false;
+    }
+    if (expected) {
+        entries = calloc(expected, sizeof(*entries));
+        if (!entries) {
+            fclose(file);
+            return false;
+        }
+        entry_capacity = expected;
+    }
+
     while (fgets(line, sizeof(line), file)) {
         if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
         char *copy = strdup(line);
@@ -87,15 +136,11 @@ static bool load_file(const char *path) {
         char *players = next_field(&cursor);
         char *genre = next_field(&cursor);
 
-        char *developer_copy = strdup(developers);
-        char *publisher_copy = strdup(publishers);
-        char *release_copy = strdup(release);
-        char *genre_copy = strdup(genre);
+        const char *developer_copy = intern_string(developers);
+        const char *publisher_copy = intern_string(publishers);
+        const char *release_copy = intern_string(release);
+        const char *genre_copy = intern_string(genre);
         if (!developer_copy || !publisher_copy || !release_copy || !genre_copy) {
-            free(developer_copy);
-            free(publisher_copy);
-            free(release_copy);
-            free(genre_copy);
             free(copy);
             continue;
         }
@@ -107,10 +152,6 @@ static bool load_file(const char *path) {
                 gameinfo_entry_t *new_entries = realloc(
                     entries, new_capacity * sizeof(*entries));
                 if (!new_entries) {
-                    free(developer_copy);
-                    free(publisher_copy);
-                    free(release_copy);
-                    free(genre_copy);
                     free(copy);
                     continue;
                 }

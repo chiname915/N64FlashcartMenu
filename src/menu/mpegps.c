@@ -16,6 +16,7 @@
 
 #include "mpegps.h"
 #include "mp2_audio.h"
+#include "fonts.h"
 
 /* ---- libdragon 内置 pl_mpeg 的 API 声明（实现位于 libdragon.a） ---- */
 typedef struct plm_buffer_t plm_buffer_t;
@@ -249,7 +250,7 @@ static video_t *mpegps_open(const char *fn, const video_parms_t *parms) {
         }
 
         /* PES 包可能较大；加大缓冲以减少 SD 读入和解复用回调频率。 */
-        size_t video_buf_size = is_memory_expanded() ? (256 * 1024) : (64 * 1024);
+        size_t video_buf_size = fonts_expanded_budget() ? (256 * 1024) : (64 * 1024);
         s->video_buf = plm_buffer_create_with_capacity(video_buf_size);
         if (!s->video_buf) {
             mpegps_free(s);

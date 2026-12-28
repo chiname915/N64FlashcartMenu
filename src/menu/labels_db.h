@@ -11,6 +11,7 @@
 
 #define LABELS_THUMBNAIL_WIDTH 56
 #define LABELS_THUMBNAIL_HEIGHT 86
+#define LABELS_PREVIEW_DISPLAY_WIDTH 72
 
 bool labels_db_init(const char *path);
 void labels_db_free(void);

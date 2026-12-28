@@ -141,7 +141,8 @@ static void menu_init (boot_params_t *boot_params) {
         .interlaced = interlaced ? INTERLACE_HALF : INTERLACE_OFF,
     };
 
-    display_init(resolution, DEPTH_16_BPP, 2, GAMMA_NONE, interlaced ? FILTERS_DISABLED : FILTERS_RESAMPLE);
+    // 4MB 机器（无扩展包）只用单缓冲，省下 614KB 给字库和其他数据
+    display_init(resolution, DEPTH_16_BPP, is_memory_expanded() ? 2 : 1, GAMMA_NONE, interlaced ? FILTERS_DISABLED : FILTERS_RESAMPLE);
     
     if (menu->settings.pal60_enabled) { // 不能保证硬件 VI 改装能理解此输出
         tv_type_t tv_type = get_tv_type();

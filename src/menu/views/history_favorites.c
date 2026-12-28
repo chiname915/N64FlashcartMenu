@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <libdragon.h>
 #include "../bookkeeping.h"
 #include "../fonts.h"
 #include "../labels_db.h"
@@ -39,7 +40,10 @@ static int item_count = 0;
 static char row_text[LIST_ENTRIES][192];
 
 /* --- 历史/收藏列表的预览图（与 browser 的预览来源保持一致） --- */
-#define HF_PREVIEW_CACHE    (4)
+#define HF_PREVIEW_CACHE_MAX    (4)
+static int hf_preview_cache_limit (void) {
+    return is_memory_expanded() ? HF_PREVIEW_CACHE_MAX : 1;
+}
 #define HF_PREVIEW_DELAY    (3)     // 光标停留几帧后再开始解码，避免滚动时触发
 
 typedef struct {
@@ -58,7 +62,7 @@ static bool hf_preview_loading_screenshot = false;
 static char *hf_preview_rest_key = NULL;
 static int hf_preview_rest = 0;
 static char *hf_preview_failed_key = NULL;
-static hf_preview_cache_entry_t hf_preview_cache[HF_PREVIEW_CACHE];
+static hf_preview_cache_entry_t hf_preview_cache[HF_PREVIEW_CACHE_MAX];
 static int hf_preview_cache_next = 0;
 
 static bool hf_key_equal (const char *a, const char *b) {
@@ -149,7 +153,7 @@ static surface_t *hf_label_image (const char *rom_path) {
 }
 
 static surface_t *hf_cache_find (const char *key, bool *is_screenshot) {
-    for (int i = 0; i < HF_PREVIEW_CACHE; i++) {
+    for (int i = 0; i < HF_PREVIEW_CACHE_MAX; i++) {
         if (hf_preview_cache[i].img && hf_key_equal(hf_preview_cache[i].key, key)) {
             if (is_screenshot) *is_screenshot = hf_preview_cache[i].is_screenshot;
             return hf_preview_cache[i].img;
@@ -159,7 +163,7 @@ static surface_t *hf_cache_find (const char *key, bool *is_screenshot) {
 }
 
 static void hf_cache_clear (void) {
-    for (int i = 0; i < HF_PREVIEW_CACHE; i++) {
+    for (int i = 0; i < HF_PREVIEW_CACHE_MAX; i++) {
         if (hf_preview_cache[i].img) {
             if (hf_preview_cache[i].img == hf_preview_image) {
                 hf_preview_image = NULL;
@@ -184,8 +188,9 @@ static void hf_cache_store (const char *key, surface_t *image, bool is_screensho
         return;
     }
 
-    int slot = hf_preview_cache_next;
-    hf_preview_cache_next = (hf_preview_cache_next + 1) % HF_PREVIEW_CACHE;
+    int limit = hf_preview_cache_limit();
+    int slot = hf_preview_cache_next % limit;
+    hf_preview_cache_next = (slot + 1) % limit;
     if (hf_preview_cache[slot].img) {
         if (hf_preview_cache[slot].img == hf_preview_image) {
             hf_preview_image = NULL;

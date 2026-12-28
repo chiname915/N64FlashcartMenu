@@ -610,7 +610,11 @@ static void draw(menu_t *menu, surface_t *display) {
    ========================= */
 
 void view_datel_code_editor_init(menu_t *menu) {
-    if (!menu->datel_editor.standalone_path && !is_memory_expanded()) {
+    if (!is_memory_expanded()) {
+        if (menu->datel_editor.standalone_path) {
+            path_free(menu->datel_editor.standalone_path);
+            menu->datel_editor.standalone_path = NULL;
+        }
         menu_show_error(menu, (char*)"Datel 金手指需要扩展内存卡（Expansion Pak）");
         return;
     }

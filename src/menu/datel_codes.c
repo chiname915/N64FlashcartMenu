@@ -38,8 +38,15 @@ typedef struct {
    全局变量
    ========================= */
 
-/** @brief 全局金手指代码数组 */
-cheat_file_code_t cheat_codes[MAX_CHEAT_CODES];
+/** @brief 全局金手指代码数组指针（按需动态分配；4MB 机器不分配） */
+static cheat_file_code_t *cheat_codes = NULL;
+
+static bool ensure_cheat_codes(void) {
+    if (cheat_codes) return true;
+    if (!is_memory_expanded()) return false;
+    cheat_codes = calloc(MAX_CHEAT_CODES, sizeof(cheat_file_code_t));
+    return cheat_codes != NULL;
+}
 
 /** @brief 当前打开的金手指文本文件 */
 static cheat_file_t *cheat_file_text = NULL;
@@ -93,10 +100,12 @@ size_t generate_enabled_cheats_array(
 
     size_t count = 0;
 
-    for (int i = 0; i < MAX_CHEAT_CODES; ++i) {
-        if (cheats_in[i].enabled) {
-            cheats_out[count++] = cheats_in[i].address;
-            cheats_out[count++] = (uint32_t)cheats_in[i].value;
+    if (cheats_in) {
+        for (int i = 0; i < MAX_CHEAT_CODES; ++i) {
+            if (cheats_in[i].enabled) {
+                cheats_out[count++] = cheats_in[i].address;
+                cheats_out[count++] = (uint32_t)cheats_in[i].value;
+            }
         }
     }
 
@@ -111,6 +120,8 @@ size_t generate_enabled_cheats_array(
  * @brief 获取当前金手指代码数组
  */
 cheat_file_code_t *get_cheat_codes(void) {
+    if (!is_memory_expanded()) return NULL;
+    ensure_cheat_codes();
     return cheat_codes;
 }
 
@@ -118,6 +129,11 @@ cheat_file_code_t *get_cheat_codes(void) {
  * @brief 设置金手指代码数组
  */
 void set_cheat_codes(cheat_file_code_t *cheats) {
+    if (!is_memory_expanded()) return;
+    if (!cheat_codes) {
+        if (!cheats) return;
+        if (!ensure_cheat_codes()) return;
+    }
     if (cheats) {
         memcpy(cheat_codes, cheats,
                sizeof(cheat_file_code_t) * MAX_CHEAT_CODES);
@@ -310,6 +326,8 @@ void cheat_file_open_res_debug(cheat_file_load_err_t res) {
 bool load_cheats_from_file(char *path) {
     debugf("金手指编辑器：从 %s 加载代码\n", path);
 
+    if (!get_cheat_codes()) return false;
+
     cheat_file_code_t previous_cheats[MAX_CHEAT_CODES];
     memcpy(previous_cheats, cheat_codes, sizeof(previous_cheats));
 
@@ -398,6 +416,7 @@ bool load_cheats_from_file(char *path) {
 }
 
 bool load_cheats_for_rom_path(path_t *rom_path) {
+    if (!is_memory_expanded()) return false;
     path_t *cheat_path = get_cheat_datel_path(rom_path);
     path_t *legacy_path = get_cheat_datel_txt_path(rom_path);
     bool loaded = true;
@@ -434,6 +453,7 @@ void invalidate_cheats_sync(void) {
  * @brief 将金手指代码保存到文件
  */
 bool save_cheats_to_file(char *path) {
+    if (!cheat_codes) return false;
     FILE *f = fopen(path, "w");
     if (!f) {
         debugf("金手指编辑器：无法打开文件写入 %s\n", path);

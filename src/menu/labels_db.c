@@ -52,27 +52,25 @@ bool labels_db_init(const char *path) {
     if (!file) return false;
 
     uint8_t header[0x40];
-    uint8_t *key_bytes = malloc(LABELS_KEYS_SIZE);
-    if (!key_bytes) {
+    /* LABELS_KEYS_SIZE == LABELS_MAX_COUNT * sizeof(uint32_t): read the key
+       table straight into the persistent id array, then compact it in place.
+       This avoids a second 16KB temporary buffer during init. */
+    uint32_t *ids = malloc(LABELS_KEYS_SIZE);
+    if (!ids) {
         fclose(file);
         return false;
     }
+    uint8_t *key_bytes = (uint8_t *)ids;
     bool valid = fread(header, sizeof(header), 1, file) == 1 &&
                  memcmp(&header[1], "Analogue-Co", 11) == 0 &&
                  fseek(file, LABELS_KEYS_OFFSET, SEEK_SET) == 0 &&
                  fread(key_bytes, LABELS_KEYS_SIZE, 1, file) == 1;
     if (!valid) {
-        free(key_bytes);
+        free(ids);
         fclose(file);
         return false;
     }
 
-    uint32_t *ids = malloc(LABELS_MAX_COUNT * sizeof(*ids));
-    if (!ids) {
-        free(key_bytes);
-        fclose(file);
-        return false;
-    }
     uint32_t previous = 0;
     int count = 0;
     for (int i = 0; i < LABELS_MAX_COUNT; i++) {
@@ -81,7 +79,6 @@ bool labels_db_init(const char *path) {
         ids[count++] = id;
         previous = id;
     }
-    free(key_bytes);
     if (!count) {
         free(ids);
         fclose(file);
@@ -144,25 +141,24 @@ bool labels_db_load(uint32_t id, surface_t *out) {
     int index = find_label(id);
     if (index < 0) return false;
 
-    uint8_t *bgra = malloc(LABELS_PIXEL_BYTES);
-    if (!bgra) return false;
+    /* Read and shrink one source row at a time instead of allocating the whole
+       74x86 RGBA slot (25KB) as a temporary buffer. */
+    uint8_t src[LABELS_WIDTH * 4];
     long offset = LABELS_DATA_OFFSET + (long)index * LABELS_SLOT_SIZE;
-    if (fseek(labels_file, offset, SEEK_SET) != 0 ||
-        fread(bgra, LABELS_PIXEL_BYTES, 1, labels_file) != 1) {
-        free(bgra);
-        return false;
-    }
+    if (fseek(labels_file, offset, SEEK_SET) != 0) return false;
 
     *out = surface_alloc(FMT_RGBA16, LABELS_THUMBNAIL_WIDTH, LABELS_THUMBNAIL_HEIGHT);
     if (!out->buffer) {
-        free(bgra);
         return false;
     }
 
     // Average neighbouring source pixels horizontally while shrinking 74px to 56px.
     for (int y = 0; y < LABELS_THUMBNAIL_HEIGHT; y++) {
+        if (fread(src, sizeof(src), 1, labels_file) != 1) {
+            surface_free(out);
+            return false;
+        }
         uint8_t *row = (uint8_t *)out->buffer + y * out->stride;
-        const uint8_t *src = &bgra[y * LABELS_WIDTH * 4];
         for (int x = 0; x < LABELS_THUMBNAIL_WIDTH; x++) {
             float x0 = (float)x * LABELS_WIDTH / LABELS_THUMBNAIL_WIDTH;
             float x1 = (float)(x + 1) * LABELS_WIDTH / LABELS_THUMBNAIL_WIDTH;
@@ -191,6 +187,5 @@ bool labels_db_load(uint32_t id, surface_t *out) {
             ((uint16_t *)row)[x] = (uint16_t)((r << 11) | (g << 6) | (b << 1) | 1);
         }
     }
-    free(bgra);
     return true;
 }

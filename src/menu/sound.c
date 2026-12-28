@@ -19,6 +19,13 @@
 #define NUM_CHANNELS        (16)
 #define BGM_VOLUME          (0.35f)
 
+/* audio_init() 的第二个参数实际是缓冲区延迟（旧式刻度）。
+ * 8MB 用原来的 4（约 160ms，8 个内部缓冲）；
+ * 4MB 缩短到 60ms（3 个内部缓冲），音频池从约 28KB 降到约 11KB。 */
+static float sound_audio_latency (void) {
+    return is_memory_expanded() ? (float)NUM_BUFFERS : AUDIO_INIT_LATENCY_MS(60);
+}
+
 static wav64_t sfx_cursor, sfx_error, sfx_enter, sfx_exit, sfx_setting;
 
 static bool sound_initialized = false;
@@ -44,7 +51,7 @@ static void sound_reconfigure (int frequency) {
         
         sound_deinit();
 
-        audio_init(frequency, NUM_BUFFERS);
+        audio_init(frequency, sound_audio_latency());
         mixer_init(NUM_CHANNELS);
 
         // 尝试初始化 wav64 压缩级别 1
@@ -104,7 +111,7 @@ void sound_invalidate_rom_sources(void) {
 void sound_resume_after_rom_load(void) {
     if (!sound_suspended) return;
 
-    audio_init(DEFAULT_FREQUENCY, NUM_BUFFERS);
+    audio_init(DEFAULT_FREQUENCY, sound_audio_latency());
     mixer_init(NUM_CHANNELS);
     wav64_init_compression(1);
     wav64_init_compression(2);

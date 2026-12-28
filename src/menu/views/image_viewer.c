@@ -167,6 +167,10 @@ void view_image_viewer_init (menu_t *menu) {
     surface_t *decode_buffer = ui_components_background_get_decode_buffer();
     int max_w = display_get_width();
     int max_h = display_get_height();
+    if (decode_buffer) {
+        max_w = decode_buffer->width;
+        max_h = decode_buffer->height;
+    }
 
     path_t *path = path_clone_push(menu->browser.directory, menu->browser.entry->name);
 

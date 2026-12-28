@@ -40,6 +40,17 @@ typedef struct {
 
 static component_background_t *background = NULL;
 
+static void background_buffer_size(int *width, int *height) {
+    /* 4MB machines only have room for a half-resolution decode buffer. */
+    if (is_memory_expanded()) {
+        *width = DISPLAY_WIDTH;
+        *height = DISPLAY_HEIGHT;
+    } else {
+        *width = DISPLAY_WIDTH / 2;
+        *height = DISPLAY_HEIGHT / 2;
+    }
+}
+
 static void background_cache_cancel(component_background_t *c) {
     if (c->cache_file) {
         fclose(c->cache_file);
@@ -164,45 +175,40 @@ static void prepare_background(component_background_t *c) {
     rdpq_mode_pop();
     rdpq_detach();
 
-    uint16_t image_center_x = (c->image->width / 2);
-    uint16_t image_center_y = (c->image->height / 2);
+    /* On 4MB, the decode buffer is 320x240, so scale it 2x back to full screen. */
+    float scale = 1.0f;
+    if (c->decode_buffer.width > 0 && c->decode_buffer.width < DISPLAY_WIDTH) {
+        scale = (float)DISPLAY_WIDTH / (float)c->decode_buffer.width;
+    }
+    int disp_w = (int)(c->image->width * scale + 0.5f);
+    int disp_h = (int)(c->image->height * scale + 0.5f);
+    int x = DISPLAY_CENTER_X - disp_w / 2;
+    int y = DISPLAY_CENTER_Y - disp_h / 2;
 
     // Prepare display list
     rspq_block_begin();
     rdpq_mode_push();
-        if ((c->image->width != DISPLAY_WIDTH) || (c->image->height != DISPLAY_HEIGHT)) {
+        if ((disp_w != DISPLAY_WIDTH) || (disp_h != DISPLAY_HEIGHT)) {
             rdpq_set_mode_fill(BACKGROUND_EMPTY_COLOR);
+            if (x > 0) rdpq_fill_rectangle(0, 0, x, DISPLAY_HEIGHT);
+            if (x + disp_w < DISPLAY_WIDTH) rdpq_fill_rectangle(x + disp_w, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+            if (y > 0) rdpq_fill_rectangle(0, 0, DISPLAY_WIDTH, y);
+            if (y + disp_h < DISPLAY_HEIGHT) rdpq_fill_rectangle(0, y + disp_h, DISPLAY_WIDTH, DISPLAY_HEIGHT);
         }
-        if (c->image->width != DISPLAY_WIDTH) {
-            rdpq_fill_rectangle(
-                0,
-                DISPLAY_CENTER_Y - image_center_y,
-                DISPLAY_CENTER_X - image_center_x,
-                DISPLAY_CENTER_Y + image_center_y
-            );
-            rdpq_fill_rectangle(
-                DISPLAY_CENTER_X + image_center_x - (c->image->width % 2),
-                DISPLAY_CENTER_Y - image_center_y,
-                DISPLAY_WIDTH,
-                DISPLAY_CENTER_Y + image_center_y
-            );
+        if (scale == 1.0f) {
+            rdpq_set_mode_copy(false);
+            rdpq_tex_blit(c->image, x, y, NULL);
+        } else {
+            rdpq_set_mode_standard();
+            rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_mode_combiner(RDPQ_COMBINER_TEX);
+            rdpq_blitparms_t parms = {
+                .scale_x = scale,
+                .scale_y = scale,
+                .filtering = true,
+            };
+            rdpq_tex_blit(c->image, x, y, &parms);
         }
-        if (c->image->height != DISPLAY_HEIGHT) {
-            rdpq_fill_rectangle(
-                0,
-                0,
-                DISPLAY_WIDTH,
-                DISPLAY_CENTER_Y - image_center_y
-            );
-            rdpq_fill_rectangle(
-                0,
-                DISPLAY_CENTER_Y + image_center_y - (c->image->height % 2),
-                DISPLAY_WIDTH,
-                DISPLAY_HEIGHT
-            );
-        }
-        rdpq_set_mode_copy(false);
-        rdpq_tex_blit(c->image, DISPLAY_CENTER_X - image_center_x, DISPLAY_CENTER_Y - image_center_y, NULL);
     rdpq_mode_pop();
     c->image_display_list = rspq_block_end();
 }
@@ -295,7 +301,9 @@ void ui_components_background_init(char *cache_location) {
             return;
         }
         background->cache_location = strdup(cache_location);
-        background->decode_buffer = surface_alloc(FMT_RGBA16, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+        int bw, bh;
+        background_buffer_size(&bw, &bh);
+        background->decode_buffer = surface_alloc(FMT_RGBA16, bw, bh);
         if (background->decode_buffer.buffer == NULL) {
             debugf("[Background] Unable to reserve decode buffer\n");
         }
@@ -400,7 +408,9 @@ void ui_components_background_reload(void) {
         return;
     }
     if (background->decode_buffer.buffer == NULL) {
-        background->decode_buffer = surface_alloc(FMT_RGBA16, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+        int bw, bh;
+        background_buffer_size(&bw, &bh);
+        background->decode_buffer = surface_alloc(FMT_RGBA16, bw, bh);
         if (background->decode_buffer.buffer == NULL) {
             debugf("[Background] Unable to reserve decode buffer\n");
             return;

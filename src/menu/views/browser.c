@@ -37,7 +37,11 @@ static bool archive_entry_limit_exceeded = false;
 static bool archive_entry_precheck_failed = false;
 static bool directory_entry_limit_exceeded = false;
 
-#define PREVIEW_CACHE   6                 // 保留最近解码的 6 张图片，滚回时可即时显示
+#define PREVIEW_CACHE_MAX   6
+
+static int preview_cache_limit (void) {
+    return is_memory_expanded() ? PREVIEW_CACHE_MAX : 1;
+}
 
 static surface_t *preview_image = NULL;   // 当前显示的预览图：缓存中的表面，或 NULL
 static int preview_shown = -1;            // 当前显示图片对应的目录项
@@ -52,7 +56,7 @@ static int preview_rest = 0;              // 光标在该目录项停留的帧�
 static int preview_failed = -1;           // 解码失败的目录项，不再重复尝试
 static int preview_screenshot_failed = -1; // ROM 截图失败后，下一帧回退到下一来源
 static int preview_screenshot_failed_rank = -1;
-static struct { int index; surface_t *img; bool is_screenshot; } preview_cache[PREVIEW_CACHE];
+static struct { int index; surface_t *img; bool is_screenshot; } preview_cache[PREVIEW_CACHE_MAX];
 static int preview_cache_next = 0;        // 下次解码要替换的缓存槽（最旧的一项）
 static component_boxart_t *browser_boxart = NULL;
 static int browser_boxart_index = -1;
@@ -94,8 +98,9 @@ static surface_t *browser_label_from_rom(menu_t *menu, entry_t *entry) {
 static void preview_cache_store(int index, surface_t *image, bool is_screenshot) {
     if (!image) return;
 
-    int slot = preview_cache_next;
-    preview_cache_next = (preview_cache_next + 1) % PREVIEW_CACHE;
+    int limit = preview_cache_limit();
+    int slot = preview_cache_next % limit;
+    preview_cache_next = (slot + 1) % limit;
     if (preview_cache[slot].img) {
         if (preview_cache[slot].img == preview_image) {
             preview_image = NULL;
@@ -311,7 +316,7 @@ static void preview_abort (void) {
 static void preview_drop (void) {
     preview_abort();
     browser_boxart_free();
-    for (int i = 0; i < PREVIEW_CACHE; i++) {
+    for (int i = 0; i < PREVIEW_CACHE_MAX; i++) {
         if (preview_cache[i].img) {
             surface_free(preview_cache[i].img);
             free(preview_cache[i].img);
@@ -333,7 +338,8 @@ static void preview_drop (void) {
 }
 
 static surface_t *preview_cached (int index) {
-    for (int i = 0; i < PREVIEW_CACHE; i++) {
+    int limit = preview_cache_limit();
+    for (int i = 0; i < limit; i++) {
         if (preview_cache[i].img && (preview_cache[i].index == index)) {
             return preview_cache[i].img;
         }
@@ -416,7 +422,7 @@ static void preview_follow (menu_t *menu) {
         preview_image = cached;
         preview_shown = want;
         preview_image_is_screenshot = false;
-        for (int i = 0; i < PREVIEW_CACHE; i++) {
+        for (int i = 0; i < preview_cache_limit(); i++) {
             if (preview_cache[i].img == cached) {
                 preview_image_is_screenshot = preview_cache[i].is_screenshot;
                 break;

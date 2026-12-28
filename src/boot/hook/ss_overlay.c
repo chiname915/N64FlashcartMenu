@@ -273,6 +273,18 @@ static void ov_text(const struct ov_screen *s, uint32_t x, uint32_t y, const cha
     }
 }
 
+/* 提示文本的可见宽度（忽略末尾空格），用于屏幕水平居中。 */
+static uint32_t ov_note_width(const char *str, uint32_t sc) {
+    uint32_t chars = 0, visible = 0;
+    const uint8_t *p = (const uint8_t *)str;
+    while (*p) {
+        uint32_t c = ov_utf8_next(&p);
+        chars++;
+        if (c != ' ') visible = chars;
+    }
+    return visible * SS_FONT_W * sc;
+}
+
 /* ---- 文本辅助函数（不依赖 libc） -------------------------------------------- */
 static char *ov_cat(char *d, const char *src) {
     while (*src) *d++ = *src++;
@@ -626,9 +638,7 @@ static uint32_t menu_run(uint32_t cause, uint32_t mi) {
                 } else if (confirm == 3u) {
                     menu_footer(&s, x0, y0, w, h, (cst & 0xFFu) ? "覆盖退出？A是 B否" : "存档退出？A是 B否", red);
                 } else if (confirm == 5u) {
-                    p = ov_cat(line, "删除 ");
-                    p = ov_dec(p, cur + 1u);
-                    ov_cat(p, "？A是 B否");
+                    p = ov_cat(line, "删除？A是 B否");
                     menu_footer(&s, x0, y0, w, h, line, red);
                 } else {
                     uint32_t hy = (pak_on ? 126u : 112u) + 14u * MENU_CAM_ROW;   /* 提示位于最后一行下方 */
@@ -652,7 +662,16 @@ static uint32_t menu_run(uint32_t cause, uint32_t mi) {
                     menu_footer(&s, x0, y0, w, h, ((grow == 2u) || (grow == 3u) || (grow >= gdel)) ? "A选择 B关闭<存档" : "< > 切换 B关闭 L:存档", white);
                 }
             }
-            if (note) ov_text(&s, x0 + w - 8u * sc - SS_FONT_W * sc * 6u, y0 + 8u * sc, note, hi);
+            if (note) {
+                /* 提示文本按屏幕水平居中；深色底遮住下方标题/页签，避免文字重叠 */
+                uint32_t nw = ov_note_width(note, sc);
+                uint32_t nx = (s.vis > nw) ? (s.vis - nw) / 2u : 0u;
+                uint32_t bx = (nx > 2u * sc) ? (nx - 2u * sc) : 0u;
+                uint32_t bw = nw + 4u * sc;
+                if ((bx + bw) > s.vis) bw = s.vis - bx;
+                ov_rect(&s, bx, y0 + 6u * sc, bw, (SS_FONT_H + 4u) * sc, dark);
+                ov_text(&s, nx, y0 + 8u * sc, note, hi);
+            }
             redraw = 0;
         }
         uint32_t b = 0;

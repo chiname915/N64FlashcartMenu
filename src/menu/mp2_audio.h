@@ -23,4 +23,7 @@ double mp2_audio_get_time(mp2_audio_t *audio);
 /** 将正在播放的音轨定位到指定时间（秒）。 */
 void mp2_audio_seek_time(mp2_audio_t *audio, double time_sec);
 
+/** 在视频等待显示缓冲的空闲时间推进 PCM 预解码环（无音轨时立即返回）。 */
+void mp2_audio_pump_active(void);
+
 #endif /* MP2_AUDIO_H__ */

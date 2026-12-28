@@ -1233,7 +1233,7 @@ static uint32_t state_do_save(uint32_t cause, uint32_t mi) {
 
 /* 异常向量页中的金手指引擎指令属于本次启动，而非存档：0x180 会跳转到本次启动放置引擎的位置
  *（未加载金手指时位于向量页，有金手指时位于 0x807C5C00）；0x090..0x0EF 存放向量页引擎，
- * 0x360..0x3EF 存放重装存根。若从另一种布局的存档直接恢复，读档后所有异常都会跳错位置：
+ * 0x360..0x3EF 存放重装存根（神游布局为 0x240..0x2CF）。若从另一种布局的存档直接恢复，读档后所有异常都会跳错位置：
  * 启用金手指时加载无金手指存档会让代码静默失效，反之则会跳入无效数据。复制存档期间必须保留本次启动的指令。 */
 #if SC64SS_CARD_DIRECT
 #define BOOT_WORDS_N    (36u + 4u + 37u + 28u + 20u + 28u)   /* 两种布局中较大的一种（备用门控占 36 字） */
@@ -1253,6 +1253,12 @@ static const uint32_t boot_ranges_alt[6][2] = {{0x200u, 36u}, {0x180u, 4u}, {0x3
 static uint32_t lp_alt_layout = 0;      /* cd_tables_init 读取 cfg spare 第 17 位（cfg 在后文声明） */
 #define BOOT_RANGES (lp_alt_layout ? boot_ranges_alt : boot_ranges)
 #else
+/* 神游（iQue）布局（cfg spare 第 18 位；cheats.c SC64SS_IQUE_GATE_ADDRESS）：iQue libultra 的
+ * 启动参数（__osBb*）占据 0x35C..0x3BC，门控/重装桩改放 0x240..0x2CF，SIAGE 仍在 0x3F0。
+ * 字数与正常布局相同（141）。 */
+static const uint32_t boot_ranges_iq[7][2] = {{0x090u, 24u}, {0x180u, 4u}, {0x240u, 36u}, {0x3F0u, 1u},
+                                              {0x010u, 28u}, {0x130u, 20u}, {0x190u, 28u}};
+static uint32_t gate_iq_layout(void);   /* 定义在 hook_cfg 之后 */
 #define BOOT_RANGES boot_ranges
 #endif
 static void boot_words_copy(uint32_t to_ram) {
@@ -1265,9 +1271,17 @@ static void boot_words_copy(uint32_t to_ram) {
      * 因此保存时读取向量的操作也采用相同保护。 */
     uint32_t watch = c0_watchlo();
     c0_set_watchlo(0);
-    for (uint32_t r = 0; r < 6u; r++) {
-        vu32 *p = (vu32 *)(0xA0000000u + BOOT_RANGES[r][0]);
-        for (uint32_t i = 0; i < BOOT_RANGES[r][1]; i++, k++) {
+#if SC64SS_CARD_DIRECT
+    uint32_t nr = 6u;
+    const uint32_t (*br)[2] = BOOT_RANGES;
+#else
+    uint32_t iq = gate_iq_layout();
+    uint32_t nr = iq ? 7u : 6u;
+    const uint32_t (*br)[2] = iq ? boot_ranges_iq : boot_ranges;
+#endif
+    for (uint32_t r = 0; r < nr; r++) {
+        vu32 *p = (vu32 *)(0xA0000000u + br[r][0]);
+        for (uint32_t i = 0; i < br[r][1]; i++, k++) {
             if (to_ram) {
                 p[i] = boot_words[k];
             } else {
@@ -2187,6 +2201,11 @@ _Static_assert(__builtin_offsetof(struct hook_cfg, shot_count) == 0xB0u, "menu: 
 static uint32_t borrowed_mode(void) {
     return (hook_cfg.spare & 0x20u) ? 1u : 0u;   /* hook_cfg.spare 第 5 位：不驻留 hook，改由监视器借用其区域 */
 }
+#if !SC64SS_CARD_DIRECT
+static uint32_t gate_iq_layout(void) {
+    return (hook_cfg.spare & 0x40000u) ? 1u : 0u;   /* hook_cfg.spare 第 18 位：神游布局，门控/重装桩在 0x240 */
+}
+#endif
 static uint32_t step_button(void) {
     return hook_cfg.combo_step ? (hook_cfg.combo_step & 0xFFFFu) : 0x0020u;   /* 逐帧步进键（若未配置则为 L） */
 }

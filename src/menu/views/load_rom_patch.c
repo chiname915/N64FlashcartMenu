@@ -967,7 +967,7 @@ void view_load_rom_patch_init(menu_t *menu) {
     }
 
     if (menu->load.rom_patch_rom_selected && menu->load.rom_path) {
-        if (rom_config_load(menu->load.rom_path, &menu->load.rom_info) != ROM_OK) {
+        if (rom_config_load(menu->load.rom_path, &menu->load.rom_info, &menu->settings) != ROM_OK) {
             menu->load.rom_patch_rom_selected = false;
             menu->load.rom_patch_selecting_rom = true;
             menu_show_error(menu, "无法读取所选 ROM 信息");

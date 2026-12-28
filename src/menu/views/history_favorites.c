@@ -1,8 +1,14 @@
 #include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "../bookkeeping.h"
 #include "../fonts.h"
+#include "../labels_db.h"
+#include "../png_decoder.h"
 #include "../ui_components/constants.h"
 #include "../sound.h"
+#include "utils/fs.h"
 #include "views.h"
 
 
@@ -31,6 +37,392 @@ static bookkeeping_item_t *item_list;
 static uint16_t item_max = 0;
 static int item_count = 0;
 static char row_text[LIST_ENTRIES][192];
+
+/* --- 历史/收藏列表的预览图（与 browser 的预览来源保持一致） --- */
+#define HF_PREVIEW_CACHE    (4)
+#define HF_PREVIEW_DELAY    (3)     // 光标停留几帧后再开始解码，避免滚动时触发
+
+typedef struct {
+    char *key;
+    surface_t *img;
+    bool is_screenshot;
+} hf_preview_cache_entry_t;
+
+static surface_t *hf_preview_image = NULL;
+static bool hf_preview_image_is_screenshot = false;
+static char *hf_preview_shown_key = NULL;
+static char *hf_preview_loading_key = NULL;
+static bool hf_preview_loading = false;
+static int hf_preview_loading_rank = -1;
+static bool hf_preview_loading_screenshot = false;
+static char *hf_preview_rest_key = NULL;
+static int hf_preview_rest = 0;
+static char *hf_preview_failed_key = NULL;
+static hf_preview_cache_entry_t hf_preview_cache[HF_PREVIEW_CACHE];
+static int hf_preview_cache_next = 0;
+
+static bool hf_key_equal (const char *a, const char *b) {
+    return (a != NULL) && (b != NULL) && (strcmp(a, b) == 0);
+}
+
+static void hf_key_assign (char **dst, const char *src) {
+    if (hf_key_equal(*dst, src)) return;
+    free(*dst);
+    *dst = (src != NULL) ? strdup(src) : NULL;
+}
+
+static const char *hf_basename (const char *path) {
+    const char *slash = strrchr(path, '/');
+    const char *bslash = strrchr(path, '\\');
+    if (bslash && (!slash || bslash > slash)) slash = bslash;
+    return slash ? (slash + 1) : path;
+}
+
+static bool hf_boxart_path (const char *rom_path, char *out, size_t out_size) {
+    const char *base = hf_basename(rom_path);
+    if (!base || (base == rom_path)) return false;
+    const char *dot = strrchr(base, '.');
+    size_t base_len = dot ? (size_t)(dot - base) : strlen(base);
+    if (base_len == 0) return false;
+    size_t dir_len = (size_t)(base - rom_path);
+    int n = snprintf(out, out_size, "%.*sboxart/%.*s.png",
+                     (int) dir_len, rom_path, (int) base_len, base);
+    return (n > 0) && ((size_t) n < out_size);
+}
+
+static path_t *hf_latest_screenshot (menu_t *menu, const char *rom_path) {
+    if (!menu || !menu->storage_prefix || !rom_path) return NULL;
+
+    const char *rom_name = hf_basename(rom_path);
+    const char *dot = strrchr(rom_name, '.');
+    size_t owner_len = dot ? (size_t)(dot - rom_name) : strlen(rom_name);
+    char owner[80];
+    if (owner_len >= sizeof(owner)) owner_len = sizeof(owner) - 1u;
+    memcpy(owner, rom_name, owner_len);
+    owner[owner_len] = '\0';
+    for (char *p = owner; *p; p++) {
+        if (strchr("\\/:*?\"<>|\r\n", *p)) *p = '_';
+    }
+    if (!owner[0]) return NULL;
+
+    path_t *dir = path_init(menu->storage_prefix, "/screenshots");
+    if (!dir) return NULL;
+    path_push(dir, owner);
+    if (!directory_exists(path_get(dir))) {
+        path_free(dir);
+        return NULL;
+    }
+
+    char newest[256] = {0};
+    dir_t item;
+    int result = dir_findfirst(path_get(dir), &item);
+    while (result == 0) {
+        const char *ext = file_get_extension(item.d_name);
+        if ((item.d_type == DT_REG) && ext && (strcmp(ext, "png") == 0) &&
+            (strlen(item.d_name) > owner_len) &&
+            (strncmp(item.d_name, owner, owner_len) == 0) && (item.d_name[owner_len] == ' ') &&
+            (!newest[0] || (strcmp(item.d_name, newest) > 0))) {
+            snprintf(newest, sizeof(newest), "%s", item.d_name);
+        }
+        result = dir_findnext(path_get(dir), &item);
+    }
+
+    if (!newest[0]) {
+        path_free(dir);
+        return NULL;
+    }
+    path_push(dir, newest);
+    return dir;
+}
+
+static surface_t *hf_label_image (const char *rom_path) {
+    if (!labels_db_available()) return NULL;
+    uint32_t id;
+    if (!labels_db_rom_id(rom_path, &id)) return NULL;
+    surface_t *image = calloc(1, sizeof(*image));
+    if (!image) return NULL;
+    if (!labels_db_load(id, image)) {
+        free(image);
+        return NULL;
+    }
+    return image;
+}
+
+static surface_t *hf_cache_find (const char *key, bool *is_screenshot) {
+    for (int i = 0; i < HF_PREVIEW_CACHE; i++) {
+        if (hf_preview_cache[i].img && hf_key_equal(hf_preview_cache[i].key, key)) {
+            if (is_screenshot) *is_screenshot = hf_preview_cache[i].is_screenshot;
+            return hf_preview_cache[i].img;
+        }
+    }
+    return NULL;
+}
+
+static void hf_cache_clear (void) {
+    for (int i = 0; i < HF_PREVIEW_CACHE; i++) {
+        if (hf_preview_cache[i].img) {
+            if (hf_preview_cache[i].img == hf_preview_image) {
+                hf_preview_image = NULL;
+                hf_preview_image_is_screenshot = false;
+            }
+            surface_free(hf_preview_cache[i].img);
+            free(hf_preview_cache[i].img);
+            hf_preview_cache[i].img = NULL;
+        }
+        free(hf_preview_cache[i].key);
+        hf_preview_cache[i].key = NULL;
+    }
+    hf_preview_cache_next = 0;
+}
+
+static void hf_cache_store (const char *key, surface_t *image, bool is_screenshot) {
+    if (!image || !key) {
+        if (image) {
+            surface_free(image);
+            free(image);
+        }
+        return;
+    }
+
+    int slot = hf_preview_cache_next;
+    hf_preview_cache_next = (hf_preview_cache_next + 1) % HF_PREVIEW_CACHE;
+    if (hf_preview_cache[slot].img) {
+        if (hf_preview_cache[slot].img == hf_preview_image) {
+            hf_preview_image = NULL;
+            hf_preview_image_is_screenshot = false;
+        }
+        surface_free(hf_preview_cache[slot].img);
+        free(hf_preview_cache[slot].img);
+        hf_preview_cache[slot].img = NULL;
+    }
+    free(hf_preview_cache[slot].key);
+    hf_preview_cache[slot].key = strdup(key);
+    hf_preview_cache[slot].img = image;
+    hf_preview_cache[slot].is_screenshot = is_screenshot;
+    hf_preview_image = image;
+    hf_preview_image_is_screenshot = is_screenshot;
+    hf_key_assign(&hf_preview_shown_key, key);
+}
+
+static void hf_preview_abort_loading (void) {
+    if (hf_preview_loading) {
+        png_decoder_abort();
+    }
+    hf_preview_loading = false;
+    hf_preview_loading_rank = -1;
+    hf_preview_loading_screenshot = false;
+    hf_key_assign(&hf_preview_loading_key, NULL);
+}
+
+static void hf_preview_mark_failed (const char *key) {
+    hf_preview_image = NULL;
+    hf_preview_image_is_screenshot = false;
+    hf_key_assign(&hf_preview_shown_key, NULL);
+    hf_key_assign(&hf_preview_failed_key, key);
+}
+
+static void hf_preview_callback (png_err_t err, surface_t *decoded_image, void *callback_data);
+
+static bool hf_start_png (menu_t *menu, const char *key, char *path, int rank, bool is_screenshot) {
+    hf_preview_abort_loading();
+    hf_key_assign(&hf_preview_loading_key, key);
+    if (!hf_preview_loading_key) return false;
+    hf_preview_loading = true;
+    hf_preview_loading_rank = rank;
+    hf_preview_loading_screenshot = is_screenshot;
+    png_err_t err = png_decoder_start(
+        path, BOXART_WIDTH_MAX, BOXART_HEIGHT_MAX, hf_preview_callback, menu);
+    if (err == PNG_OK) return true;
+
+    hf_preview_loading = false;
+    hf_preview_loading_rank = -1;
+    hf_preview_loading_screenshot = false;
+    hf_key_assign(&hf_preview_loading_key, NULL);
+    return false;
+}
+
+static void hf_start_sources (menu_t *menu, const char *key, int start_rank) {
+    for (int rank = start_rank; rank < PREVIEW_SOURCE_COUNT; rank++) {
+        preview_source_t source = menu->settings.preview_priority[rank];
+        if (source == PREVIEW_SOURCE_BOXART) {
+            char boxart_path[1024];
+            if (hf_boxart_path(key, boxart_path, sizeof(boxart_path)) && file_exists(boxart_path)) {
+                if (hf_start_png(menu, key, boxart_path, rank, false)) return;
+            }
+        } else if (source == PREVIEW_SOURCE_SCREENSHOT) {
+            path_t *shot_path = hf_latest_screenshot(menu, key);
+            if (shot_path) {
+                bool started = hf_start_png(menu, key, path_get(shot_path), rank, true);
+                path_free(shot_path);
+                if (started) return;
+            }
+        } else if (source == PREVIEW_SOURCE_LABEL) {
+            surface_t *label = hf_label_image(key);
+            if (label) {
+                hf_cache_store(key, label, false);
+                return;
+            }
+        }
+    }
+    hf_preview_mark_failed(key);
+}
+
+static void hf_preview_callback (png_err_t err, surface_t *decoded_image, void *callback_data) {
+    menu_t *menu = (menu_t *) callback_data;
+    if (!hf_preview_loading) {
+        if (decoded_image) {
+            surface_free(decoded_image);
+            free(decoded_image);
+        }
+        return;
+    }
+
+    char *key = hf_preview_loading_key;
+    hf_preview_loading_key = NULL;
+    int rank = hf_preview_loading_rank;
+    bool is_screenshot = hf_preview_loading_screenshot;
+    hf_preview_loading = false;
+    hf_preview_loading_rank = -1;
+    hf_preview_loading_screenshot = false;
+
+    if ((err == PNG_OK) && decoded_image) {
+        hf_cache_store(key, decoded_image, is_screenshot);
+        free(key);
+        return;
+    }
+    if (decoded_image) {
+        surface_free(decoded_image);
+        free(decoded_image);
+    }
+    if (err != PNG_ERR_ABORTED) {
+        // 当前来源失败：按优先级继续尝试下一个来源
+        hf_preview_image = NULL;
+        hf_preview_image_is_screenshot = false;
+        hf_key_assign(&hf_preview_shown_key, NULL);
+        hf_start_sources(menu, key, rank + 1);
+    }
+    free(key);
+}
+
+static void hf_preview_reset_all (void) {
+    hf_preview_abort_loading();
+    hf_cache_clear();
+    hf_preview_image = NULL;
+    hf_preview_image_is_screenshot = false;
+    hf_key_assign(&hf_preview_shown_key, NULL);
+    hf_key_assign(&hf_preview_rest_key, NULL);
+    hf_preview_rest = 0;
+    hf_key_assign(&hf_preview_failed_key, NULL);
+}
+
+static void hf_preview_begin_tab (void) {
+    hf_preview_abort_loading();
+    hf_preview_image = NULL;
+    hf_preview_image_is_screenshot = false;
+    hf_key_assign(&hf_preview_shown_key, NULL);
+    hf_key_assign(&hf_preview_rest_key, NULL);
+    hf_preview_rest = 0;
+    hf_key_assign(&hf_preview_failed_key, NULL);
+}
+
+static void hf_preview_follow (menu_t *menu) {
+    bool want = menu->settings.preview_enabled && (mode == LIST_MODE_BROWSE) &&
+        (selected_item >= 0) && (selected_item < item_count) && item_list;
+    const char *key = NULL;
+    if (want) {
+        bookkeeping_item_t *item = &item_list[selected_item];
+        if ((item->bookkeeping_type == BOOKKEEPING_TYPE_ROM) && path_has_value(item->primary_path)) {
+            key = path_get(item->primary_path);
+        } else if ((item->bookkeeping_type == BOOKKEEPING_TYPE_PATCH) && path_has_value(item->secondary_path)) {
+            // 补丁项的主路径是补丁文件，次路径才是基础 ROM；按基础 ROM 取预览
+            key = path_get(item->secondary_path);
+        }
+    }
+
+    if (!key || !*key) {
+        hf_preview_abort_loading();
+        hf_preview_image = NULL;
+        hf_preview_image_is_screenshot = false;
+        hf_key_assign(&hf_preview_shown_key, NULL);
+        hf_key_assign(&hf_preview_rest_key, NULL);
+        hf_preview_rest = 0;
+        hf_key_assign(&hf_preview_failed_key, NULL);
+        return;
+    }
+
+    if (hf_preview_loading && !hf_key_equal(hf_preview_loading_key, key)) {
+        hf_preview_abort_loading();
+    }
+
+    if (hf_key_equal(hf_preview_shown_key, key)) {
+        return;
+    }
+
+    bool cached_shot = false;
+    surface_t *cached = hf_cache_find(key, &cached_shot);
+    if (cached) {
+        hf_preview_abort_loading();
+        hf_preview_image = cached;
+        hf_preview_image_is_screenshot = cached_shot;
+        hf_key_assign(&hf_preview_shown_key, key);
+        return;
+    }
+
+    if (hf_preview_loading && hf_key_equal(hf_preview_loading_key, key)) {
+        return;
+    }
+
+    if (hf_key_equal(hf_preview_failed_key, key)) {
+        hf_preview_image = NULL;
+        hf_preview_image_is_screenshot = false;
+        hf_key_assign(&hf_preview_shown_key, NULL);
+        return;
+    }
+
+    if (!hf_key_equal(hf_preview_rest_key, key)) {
+        hf_key_assign(&hf_preview_rest_key, key);
+        hf_preview_rest = 0;
+    }
+    if (++hf_preview_rest < HF_PREVIEW_DELAY) {
+        return;
+    }
+
+    hf_preview_rest = 0;
+    hf_preview_image = NULL;
+    hf_preview_image_is_screenshot = false;
+    hf_key_assign(&hf_preview_shown_key, NULL);
+    hf_start_sources(menu, key, 0);
+}
+
+static void hf_preview_draw (void) {
+    if (!hf_preview_image || (hf_preview_image->width == 0) || (hf_preview_image->height == 0)) {
+        return;
+    }
+
+    float scale = (float) BOXART_WIDTH_MAX / hf_preview_image->width;
+    int disp_w = BOXART_WIDTH_MAX;
+    int disp_h = (int)(hf_preview_image->height * scale + 0.5f);
+    int center_x = BOXART_X + BOXART_WIDTH / 2;
+    int bottom_y = BOXART_Y + BOXART_HEIGHT;
+    int x = center_x - disp_w / 2;
+    int y = bottom_y - disp_h;
+
+    ui_components_box_draw(
+        x - 2, y - 2,
+        x + disp_w + 2, y + disp_h + 2,
+        RGBA32(0x00, 0x00, 0x00, 0xC0)
+    );
+    ui_components_border_draw(
+        x - 2, y - 2,
+        x + disp_w + 2, y + disp_h + 2
+    );
+
+    rdpq_set_mode_copy(false);
+    rdpq_tex_blit(hf_preview_image, x, y, &(rdpq_blitparms_t) {
+        .scale_x = scale,
+        .scale_y = scale,
+    });
+}
 
 static void set_menu_next_mode(menu_t *menu, void *arg) {
     menu_mode_t next_mode = (menu_mode_t) (arg);
@@ -308,6 +700,10 @@ static void draw(menu_t *menu, surface_t *display) {
 
     draw_list(menu, display);
 
+    if (mode == LIST_MODE_BROWSE) {
+        hf_preview_draw();
+    }
+
     if (mode == LIST_MODE_MOVE) {
         ui_components_actions_bar_text_draw(
             STL_DEFAULT,
@@ -367,15 +763,25 @@ void view_favorite_init (menu_t *menu) {
     item_list = menu->bookkeeping.favorite_items;
     item_max = FAVORITES_COUNT;
     mode = LIST_MODE_BROWSE;
-    selected_item = 0;
+    selected_item = (menu->load.load_favorite_id >= 0 && menu->load.load_favorite_id < FAVORITES_COUNT)
+        ? menu->load.load_favorite_id : 0;
+    menu->load.load_favorite_id = -1;
+    menu->load.load_history_id = -1;
     ui_components_context_menu_init(&settings_context_menu);
 
     item_reset_selected(menu);
+    hf_preview_begin_tab();
 }
 
 void view_favorite_display (menu_t *menu, surface_t *display) {
     process(menu);
+    if (menu->next_mode == MENU_MODE_FAVORITE) {
+        hf_preview_follow(menu);
+    }
     draw(menu, display);
+    if ((menu->next_mode != MENU_MODE_FAVORITE) && (menu->next_mode != MENU_MODE_HISTORY)) {
+        hf_preview_reset_all();
+    }
 }
 
 void view_history_init (menu_t *menu) {
@@ -383,13 +789,23 @@ void view_history_init (menu_t *menu) {
     item_list = menu->bookkeeping.history_items;
     item_max = HISTORY_COUNT;
     mode = LIST_MODE_BROWSE;
-    selected_item = 0;
+    selected_item = (menu->load.load_history_id >= 0 && menu->load.load_history_id < HISTORY_COUNT)
+        ? menu->load.load_history_id : 0;
+    menu->load.load_favorite_id = -1;
+    menu->load.load_history_id = -1;
     ui_components_context_menu_init(&settings_context_menu);
 
     item_reset_selected(menu);
+    hf_preview_begin_tab();
 }
 
 void view_history_display (menu_t *menu, surface_t *display) {
     process(menu);
+    if (menu->next_mode == MENU_MODE_HISTORY) {
+        hf_preview_follow(menu);
+    }
     draw(menu, display);
+    if ((menu->next_mode != MENU_MODE_FAVORITE) && (menu->next_mode != MENU_MODE_HISTORY)) {
+        hf_preview_reset_all();
+    }
 }

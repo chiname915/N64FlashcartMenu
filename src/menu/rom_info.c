@@ -29,6 +29,25 @@
 
 #define CLOCK_RATE_DEFAULT      (0x0000000F)
 
+// SC64SS：单游戏 Hook / 虚拟记忆卡的默认值来自菜单全局设置；
+// defaults 为 NULL 时退回工厂默认值（rom_info_refresh_from_flashcart 只读取硬件信息）。
+static bool default_hook_enabled (const settings_t *defaults) {
+    return defaults ? defaults->hook_enabled : true;
+}
+
+static bool default_savestates_enabled (const settings_t *defaults) {
+    return defaults ? defaults->hook_savestates_enabled : true;
+}
+
+static bool default_screenshots_enabled (const settings_t *defaults) {
+    return defaults ? defaults->hook_screenshots_enabled : true;
+}
+
+static bool default_vpak_enabled (const settings_t *defaults, const rom_info_t *rom_info) {
+    bool master = defaults ? defaults->hook_vpak_enabled : true;
+    return master && rom_info->features.controller_pak;
+}
+
 
 /** @brief ROM 文件信息结构体。 */
 typedef struct  __attribute__((packed)) {
@@ -855,10 +874,23 @@ static rom_tv_type_t determine_tv_type (rom_destination_type_t rom_destination_c
 }
 
 /**
- * @brief 从ROM头和数据库中提取完整ROM信息
+ * @brief 检测神游（iQue）官方启动代码：其 3 种变体的 CRC32。
  */
-static void extract_rom_info(match_t *match, rom_header_t *rom_header, rom_info_t *rom_info) {
+static bool ipl3_is_ique_bootcode(const uint8_t *ipl3) {
+    mz_ulong crc = mz_crc32(0, NULL, 0);
+    crc = mz_crc32(crc, ipl3, IPL3_LENGTH);
+    return (crc == 0xCD19FEF1UL) || (crc == 0xB98CED9AUL) || (crc == 0xE71C2766UL);
+}
+
+/**
+ * @brief 根据ROM头和数据库中提取完整ROM信息
+ */
+static void extract_rom_info(match_t *match, rom_header_t *rom_header, rom_info_t *rom_info,
+                             const settings_t *defaults) {
     rom_info->cic_type = detect_cic_type(rom_header->ipl3);
+    // 神游官方游戏的代码首字母为 B，另有 3 种带有自身 CRC 的神游启动代码；
+    // 这些 ROM 的库初始化/异常处理方式与通用 Hook 引擎不兼容，必须识别出来。
+    rom_info->ique = (rom_header->game_code[0] == 'B') || ipl3_is_ique_bootcode(rom_header->ipl3);
     rom_info->features.region_free = false;
 
     if (match->type == MATCH_TYPE_HOMEBREW_HEADER) {
@@ -918,16 +950,16 @@ static void extract_rom_info(match_t *match, rom_header_t *rom_header, rom_info_
 
     rom_info->settings.cheats_enabled = false;
     rom_info->settings.rtc_enabled = true;
-    rom_info->settings.hook_enabled = true;
-    rom_info->settings.screenshots_enabled = true;
-    rom_info->settings.savestates_enabled = false;
+    // SC64SS：单游戏 Hook / 虚拟记忆卡的默认值跟随菜单全局设置（仅当 ROM 自己的 ini 未指定时）。
+    rom_info->settings.hook_enabled = default_hook_enabled(defaults);
+    rom_info->settings.screenshots_enabled = default_screenshots_enabled(defaults);
+    rom_info->settings.savestates_enabled = default_savestates_enabled(defaults);
     rom_info->settings.savestates_spare = 6;
-    // SC64SS: 对于数据库标记为使用控制器记忆卡的游戏，虚拟控制器记忆卡默认开启，
-    // 其余游戏则默认关闭：不使用记忆包的游戏从中得不到任何好处，
+    // SC64SS：菜单的"虚拟手柄记忆卡"开关为总控，同时仍按数据库标记决定是否给
+    // 该游戏挂虚拟记忆卡：不使用记忆包的游戏从中得不到任何好处，
     // 1 号端口的震动包仍可正常工作，而像《时之笛》这样当有记忆包应答时每几帧就探测端口
-    // 会每几帧探测端口是否有震动包，也不会因此变慢。
-    // 每个 ROM 的选项可在两种状态间切换。
-    rom_info->settings.vpak_enabled = rom_info->features.controller_pak;
+    // 也不会因此变慢。单个 ROM 的 ini 仍可覆盖该默认值。
+    rom_info->settings.vpak_enabled = default_vpak_enabled(defaults, rom_info);
     rom_info->settings.vpak_port = 1;
     rom_info->settings.hook_borrowed = true;     // SC64SS: 默认放置位置（慢动作关闭）
     rom_info->settings.watch_reads = true;       // SC64SS: 同时也监视向量的读取（《夺宝奇兵》需要此项）
@@ -1160,7 +1192,7 @@ bool rom_info_read_libdragon_version (path_t *rom_path, rom_libdragon_version_t 
     return ok;
 }
 
-static void load_rom_config_from_file(path_t *path, rom_info_t *rom_info) {
+static void load_rom_config_from_file(path_t *path, rom_info_t *rom_info, const settings_t *defaults) {
     path_t *rom_info_path = path_clone(path);
 
     path_ext_replace(rom_info_path, "ini");
@@ -1175,12 +1207,12 @@ static void load_rom_config_from_file(path_t *path, rom_info_t *rom_info) {
         // 通用
         rom_info->settings.cheats_enabled = ini_get_bool(rom_config_ini, "", "cheats_enabled", false);
         rom_info->settings.rtc_enabled = ini_get_bool(rom_config_ini, "", "rtc_enabled", true);
-        rom_info->settings.hook_enabled = ini_get_bool(rom_config_ini, "", "hook_enabled", true);
-        rom_info->settings.screenshots_enabled = ini_get_bool(rom_config_ini, "", "screenshots_enabled", true);
-        rom_info->settings.savestates_enabled = ini_get_bool(rom_config_ini, "", "savestates_enabled", false);
+        rom_info->settings.hook_enabled = ini_get_bool(rom_config_ini, "", "hook_enabled", default_hook_enabled(defaults));
+        rom_info->settings.screenshots_enabled = ini_get_bool(rom_config_ini, "", "screenshots_enabled", default_screenshots_enabled(defaults));
+        rom_info->settings.savestates_enabled = ini_get_bool(rom_config_ini, "", "savestates_enabled", default_savestates_enabled(defaults));
         int spare = ini_get_int(rom_config_ini, "", "savestates_spare", 6);   // SC64SS: 在卡上预留的空槽位
         rom_info->settings.savestates_spare = ((spare >= 1) && (spare <= 64)) ? spare : 6;
-        rom_info->settings.vpak_enabled = ini_get_bool(rom_config_ini, "", "vpak_enabled", rom_info->features.controller_pak);   // SC64SS: 除非 ini 另有说明，否则以数据库为准
+        rom_info->settings.vpak_enabled = ini_get_bool(rom_config_ini, "", "vpak_enabled", default_vpak_enabled(defaults, rom_info));
         int vpak_port = ini_get_int(rom_config_ini, "", "vpak_port", 1);   // SC64SS: 启动时虚拟记忆包所在的端口
         rom_info->settings.vpak_port = ((vpak_port >= 1) && (vpak_port <= 4)) ? vpak_port : 1;
         rom_info->settings.hook_borrowed = ini_get_bool(rom_config_ini, "", "hook_borrowed", true);
@@ -1347,19 +1379,19 @@ rom_err_t rom_config_setting_set_rtc_enabled (path_t *path, rom_info_t *rom_info
     return save_rom_config_setting_to_file(path, "", "rtc_enabled", enabled, true);
 }
 
-rom_err_t rom_config_setting_set_hook_enabled (path_t *path, rom_info_t *rom_info, bool enabled) {
+rom_err_t rom_config_setting_set_hook_enabled (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults) {
     rom_info->settings.hook_enabled = enabled;
-    return save_rom_config_setting_to_file(path, "", "hook_enabled", enabled, true);
+    return save_rom_config_setting_to_file(path, "", "hook_enabled", enabled, default_hook_enabled(defaults));
 }
 
-rom_err_t rom_config_setting_set_screenshots (path_t *path, rom_info_t *rom_info, bool enabled) {
+rom_err_t rom_config_setting_set_screenshots (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults) {
     rom_info->settings.screenshots_enabled = enabled;
-    return save_rom_config_setting_to_file(path, "", "screenshots_enabled", enabled, true);
+    return save_rom_config_setting_to_file(path, "", "screenshots_enabled", enabled, default_screenshots_enabled(defaults));
 }
 
-rom_err_t rom_config_setting_set_savestates (path_t *path, rom_info_t *rom_info, bool enabled) {
+rom_err_t rom_config_setting_set_savestates (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults) {
     rom_info->settings.savestates_enabled = enabled;
-    return save_rom_config_setting_to_file(path, "", "savestates_enabled", enabled, false);
+    return save_rom_config_setting_to_file(path, "", "savestates_enabled", enabled, default_savestates_enabled(defaults));
 }
 
 rom_err_t rom_config_setting_set_savestates_spare (path_t *path, rom_info_t *rom_info, int spare) {
@@ -1371,12 +1403,11 @@ rom_err_t rom_config_setting_set_savestates_spare (path_t *path, rom_info_t *rom
     return save_rom_config_setting_to_file(path, "", "savestates_spare", spare, 6);
 }
 
-rom_err_t rom_config_setting_set_vpak (path_t *path, rom_info_t *rom_info, bool enabled) {
+rom_err_t rom_config_setting_set_vpak (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults) {
     rom_info->settings.vpak_enabled = enabled;
-    // SC64SS: 当选项为数据库自身的值（加载器的默认值）时省略该键，因此
-    // 对数据库标记为使用记忆包的游戏关闭记忆包会保留为
-    // vpak_enabled = 0（此处默认值为 false，若不保留，"关闭"会被删除并变回"开启"）
-    return save_rom_config_setting_to_file(path, "", "vpak_enabled", enabled, rom_info->features.controller_pak);
+    // SC64SS：当选项与菜单全局默认值相同时省略该键，使其继续跟随菜单设置；
+    // 与默认不同时写入显式覆盖值（例如对默认开启的游戏关闭记忆包，写入 vpak_enabled = 0）。
+    return save_rom_config_setting_to_file(path, "", "vpak_enabled", enabled, default_vpak_enabled(defaults, rom_info));
 }
 
 rom_err_t rom_config_setting_set_vpak_port (path_t *path, rom_info_t *rom_info, int port) {
@@ -1495,7 +1526,7 @@ rom_err_t rom_info_refresh_from_flashcart(rom_info_t *rom_info) {
     rom_info_t refreshed = { 0 };
     fix_rom_header_endianness(&rom_header, &refreshed);
     match_t match = find_rom_in_database(&rom_header);
-    extract_rom_info(&match, &rom_header, &refreshed);
+    extract_rom_info(&match, &rom_header, &refreshed, NULL);
     bool database_match = match.type != MATCH_TYPE_END;
     rom_info->database_match = database_match;
 
@@ -1504,6 +1535,7 @@ rom_err_t rom_info_refresh_from_flashcart(rom_info_t *rom_info) {
     rom_info->boot_address = refreshed.boot_address;
     rom_info->libultra = refreshed.libultra;
     rom_info->check_code = refreshed.check_code;
+    rom_info->ique = refreshed.ique;
     memcpy(rom_info->title, refreshed.title, sizeof(rom_info->title));
     memcpy(rom_info->game_code, refreshed.game_code, sizeof(rom_info->game_code));
     rom_info->version = refreshed.version;
@@ -1701,7 +1733,7 @@ static bool rom_libdragon_handoff (path_t *path) {
     return (elf != 0) && (found == 1);
 }
 
-rom_err_t rom_config_load (path_t *path, rom_info_t *rom_info) {
+rom_err_t rom_config_load (path_t *path, rom_info_t *rom_info, const settings_t *defaults) {
     FILE *f;
     rom_header_t rom_header;
     
@@ -1735,7 +1767,7 @@ rom_err_t rom_config_load (path_t *path, rom_info_t *rom_info) {
         debugf("[ROM] Unknown ROM, defaulting to Controller Pak\n");
     }
 
-    extract_rom_info(&match, &rom_header, rom_info);
+    extract_rom_info(&match, &rom_header, rom_info, defaults);
     rom_info->libdragon = false;
     for (uint32_t off = 0; (off + 8) <= IPL3_LENGTH; off += 16) {
         if (memcmp(&rom_header.ipl3[off], " Libdrag", 8) == 0) {
@@ -1757,7 +1789,7 @@ rom_err_t rom_config_load (path_t *path, rom_info_t *rom_info) {
            rom_info->game_code[0], rom_info->game_code[1], rom_info->game_code[2], rom_info->game_code[3],
            rom_info->cic_type);
 
-    load_rom_config_from_file(path, rom_info);
+    load_rom_config_from_file(path, rom_info, defaults);
 
     debugf("[ROM] ROM information loaded\n");
 

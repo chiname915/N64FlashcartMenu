@@ -79,6 +79,12 @@ fsz() { stat -c%s "$1"; }
 lpsym() { mips64-elf-nm lowpage.elf | awk -v s="$1" '$3==s{print "0x"$1}'; }
 LP_DMA=$(lpsym lp_dma); LP_PIO_W=$(lpsym lp_pio_w)
 LP_EXIT=0x800001DC; LP_EXIT_ERET=$(lpsym lp_exit_eret)   # 安装后 EXIT 所在位置（mon_install 会用 lp_fexit.bin 覆盖安装前的检查代码）
+# 神游（iQue）ROM 的 libultra 把启动参数放在 0x35C..0x3BC（__osBb*），门控不能放在 0x360；为它把同一
+# 门控片段链接到 0x240（lowpage_iq.ld），并构建把门控装到 0x240、使用该片段 lp_dma 地址的监视器。
+$CC $CFLAGS -nostartfiles -Wl,-T,lowpage_iq.ld -Wl,--defsym,MON_TICK=$MON_TICK -Wl,--defsym,MON_INSTALL=$MON_INSTALL -Wl,--defsym,GAME_TAIL=0x80000120 -o lowpage_iq.elf lowpage.o
+$OBJCOPY -O binary -j .f360 lowpage_iq.elf lp_iq_f360.bin
+[ "$(fsz lp_iq_f360.bin)" -le 144 ] || { echo "ERROR: iQue lowpage 0x240 fragment is $(fsz lp_iq_f360.bin) bytes (max 144)" >&2; exit 1; }
+LP_IQ_DMA=$(mips64-elf-nm lowpage_iq.elf | awk '$3=="lp_dma"{print "0x"$1}')
 $CC $CFLAGS -Wa,--defsym,SCRATCH=0x10 -c monitor.S -o monitor.o   # 寄存器暂存区的位置（参见 monitor.S）
 $CC $CFLAGS -nostartfiles -Wl,-T,monitor.ld -Wl,--defsym,MON_BASE=$MON_BASE -Wl,--defsym,CFG_ADDR=$CFG_ADDR \
     -Wl,--defsym,HOOK_LEN1=$HOOK_LEN1 -Wl,--defsym,STAGING_PI=$STAGING_PI -Wl,--defsym,STASH_PI=$STASH_PI \
@@ -109,6 +115,21 @@ $CC $CFLAGS -Wa,--defsym,SCRATCH=0x2A8 -c monitor.S -o monitor_hi.o
 $CC $CFLAGS -nostartfiles -Wl,-T,monitor.ld -Wl,--defsym,MON_BASE=$MON_BASE -Wl,--defsym,CFG_ADDR=$CFG_ADDR -Wl,--defsym,HOOK_LEN1=$HOOK_LEN1 -Wl,--defsym,STAGING_PI=$STAGING_PI -Wl,--defsym,STASH_PI=$STASH_PI -Wl,--defsym,LP_DMA=$LP_DMA -Wl,--defsym,LP_PIO_W=$LP_PIO_W -Wl,--defsym,LP_EXIT=$LP_EXIT -Wl,--defsym,LP_EXIT_ERET=$LP_EXIT_ERET -Wl,--defsym,CTX_KSEG1=$CTX_KSEG1 -Wl,--defsym,VPAK_KSEG1=$VPAK_KSEG1 -Wl,--defsym,PAK_CTL=$PAK_CTL -Wl,--defsym,VPAK_CRC=$VPAK_CRC -o monitor_hi.elf monitor_hi.o
 $OBJCOPY -O binary monitor_hi.elf monitor_hi.bin
 [ "$(fsz monitor_hi.bin)" -eq "$(fsz monitor.bin)" ] || { echo "ERROR: monitor_hi.bin ($(fsz monitor_hi.bin) bytes) differs in size from monitor.bin" >&2; exit 1; }
+
+# 神游（iQue）ROM 版本：门控安装在 0x240（monitor.S -DGATE_IQ -DGATE_HOME=0x240），lp_dma 取 0x240 链接片段的地址。
+$CC $CFLAGS -Wa,--defsym,SCRATCH=0x10 -DGATE_IQ=1 -DGATE_HOME=0x240 -c monitor.S -o monitor_iq.o
+$CC $CFLAGS -nostartfiles -Wl,-T,monitor.ld -Wl,--defsym,MON_BASE=$MON_BASE -Wl,--defsym,CFG_ADDR=$CFG_ADDR \
+    -Wl,--defsym,HOOK_LEN1=$HOOK_LEN1 -Wl,--defsym,STAGING_PI=$STAGING_PI -Wl,--defsym,STASH_PI=$STASH_PI \
+    -Wl,--defsym,LP_DMA=$LP_IQ_DMA -Wl,--defsym,LP_PIO_W=$LP_PIO_W \
+    -Wl,--defsym,LP_EXIT=$LP_EXIT -Wl,--defsym,LP_EXIT_ERET=$LP_EXIT_ERET \
+    -Wl,--defsym,CTX_KSEG1=$CTX_KSEG1 -Wl,--defsym,VPAK_KSEG1=$VPAK_KSEG1 -Wl,--defsym,PAK_CTL=$PAK_CTL \
+    -Wl,--defsym,VPAK_CRC=$VPAK_CRC -o monitor_iq.elf monitor_iq.o
+MON_IQ_INST_AT=$(mips64-elf-nm monitor_iq.elf | awk '$3=="mon_install"{print "0x"$1}')
+[ "$(( MON_IQ_INST_AT ))" -eq "$MON_INSTALL" ] || { echo "ERROR: iQue mon_install at $MON_IQ_INST_AT" >&2; exit 1; }
+[ "$(( $(mips64-elf-objdump -h monitor_iq.elf | awk '$2==".text"{print "0x"$4"+0x"$3}') ))" -le "$(( MON_BASE + 0x1200 ))" ] || { echo "ERROR: the iQue monitor's .text runs past +0x1200" >&2; exit 1; }
+$OBJCOPY -O binary monitor_iq.elf monitor_iq.bin
+[ "$(fsz monitor_iq.bin)" -le 16384 ] || { echo "ERROR: monitor_iq.bin is $(fsz monitor_iq.bin) bytes (max 16384)" >&2; exit 1; }
+echo "iQue vector-page layout: gate at 0x240 ($(fsz lp_iq_f360.bin) bytes, lp_dma $(printf 0x%08x $LP_IQ_DMA)), monitor $(fsz monitor_iq.bin) bytes"
 
 # ---- 卡带直连模式下的借用布局：同一监视器和向量页片段链接到闪存表所在块，暂存区位于存储卡（monitor.S CARD_STASH），
 # 上下文和配置镜像位于数据缓冲区（hook.c CD_*）。存在 hook64.bin 时构建。
@@ -194,6 +215,8 @@ frags = [("sc64ss_lowpage_0f0", 0x800000F0, words_of("lp_f0f0.bin")),
          ("sc64ss_lowpage_360", 0x80000360, words_of("lp_f360.bin"))]
 monitor = words_of("monitor.bin")
 monitor_hi = words_of("monitor_hi.bin")   # 位于 0x2A8 的暂存区版本（参见 build.sh）
+monitor_iq = words_of("monitor_iq.bin")   # 神游布局：门控安装在 0x240（lp_dma 也指向 0x240 片段）
+frags_iq = [("sc64ss_lowpage_iq_240", 0x80000240, words_of("lp_iq_f360.bin"))]
 # 64 MiB ROM 使用的卡带直连 blob（刚才由相同源码并设置 SC64SS_CARD_DIRECT=1 构建）
 import os
 hook64 = words_of("hook64.bin") if os.path.exists("hook64.bin") else []
@@ -301,6 +324,17 @@ with open("hook_blob.c", "w", encoding="utf-8", newline="\n") as f:
     for i, v in pairs:
         f.write("    %d, 0x%08X,\n" % (i, v))
     f.write("};\nconst uint32_t sc64ss_monitor_hi_patch_pairs = %d;\n" % len(pairs))
+    f.write("\n/* 神游（iQue）布局：门控安装在 0x240 的监视器（%d 字节） */\n" % (4 * len(monitor_iq)))
+    f.write("const uint32_t sc64ss_monitor_iq_blob[] __attribute__((aligned(16))) = {\n")
+    for i in range(0, len(monitor_iq), 6):
+        f.write("    " + ", ".join("0x%08X" % w for w in monitor_iq[i:i+6]) + ",\n")
+    f.write("};\nconst uint32_t sc64ss_monitor_iq_blob_size = %d;\n" % (4 * len(monitor_iq)))
+    for name, addr, ws in frags_iq:
+        f.write("\n/* 神游布局：地址 0x%08X 的门控片段（%d 字） */\n" % (addr, len(ws)))
+        f.write("const uint32_t %s[] = {\n" % name)
+        for i in range(0, len(ws), 6):
+            f.write("    " + ", ".join("0x%08X" % w for w in ws[i:i+6]) + ",\n")
+        f.write("};\nconst uint32_t %s_words = %d;\n" % (name, len(ws)))
     f.write("\n/* 卡带直连模式：供 64 MiB ROM 使用的 hook64 blob（%d 字节；暂存于卡带闪存） */\n" % hook64_size)
     f.write("const uint32_t sc64ss_hook64_blob[] __attribute__((aligned(16))) = {\n")
     for i in range(0, len(hook64), 6):
@@ -373,7 +407,12 @@ with open("hook_blob.h", "w", encoding="utf-8", newline="\n") as f:
         f.write("extern const uint32_t %s[];\nextern const uint32_t %s_words;\n" % (name, name))
     f.write("extern const uint32_t sc64ss_monitor_blob[];\nextern const uint32_t sc64ss_monitor_blob_size;\n")
     f.write("extern const uint32_t sc64ss_monitor_hi_patch[];   /*（索引、数值）对：暂存区位于 0x2A8 的版本 */\n")
-    f.write("extern const uint32_t sc64ss_monitor_hi_patch_pairs;\n\n")
+    f.write("extern const uint32_t sc64ss_monitor_hi_patch_pairs;\n")
+    f.write("extern const uint32_t sc64ss_monitor_iq_blob[];\nextern const uint32_t sc64ss_monitor_iq_blob_size;\n")
+    for name, addr, ws in frags_iq:
+        f.write("#define %s_ADDRESS (0x%08XUL)\n" % (name.upper(), addr))
+        f.write("extern const uint32_t %s[];\nextern const uint32_t %s_words;\n" % (name, name))
+    f.write("\n")
     f.write("#endif\n")
 print("已生成 hook_blob.c / hook_blob.h")
 EOF

@@ -1317,7 +1317,7 @@ static void set_cheat_option(menu_t *menu, void *arg) {
 static void set_savestate_option (menu_t *menu, void *arg) {
     bool enabled = (bool)arg;
     if (enabled && !is_memory_expanded()) {
-        rom_config_setting_set_savestates(menu->load.rom_path, &menu->load.rom_info, false);
+        rom_config_setting_set_savestates(menu->load.rom_path, &menu->load.rom_info, false, &menu->settings);
         menu_show_error(menu, "存档状态需要 Expansion Pak");
         menu->browser.reload = true;
         return;
@@ -1327,13 +1327,13 @@ static void set_savestate_option (menu_t *menu, void *arg) {
         int64_t rom_size = file_get_size(path_get(menu->load.rom_path));
         if (!sc64ss_card_direct_rom(menu, rom_size) &&
             (sc64ss_slot_table(rom_size, slots, SC64SS_STATE_SLOT_LEN_B, menu->load.rom_info.libdragon) == 0)) {
-            rom_config_setting_set_savestates(menu->load.rom_path, &menu->load.rom_info, false);
+            rom_config_setting_set_savestates(menu->load.rom_path, &menu->load.rom_info, false, &menu->settings);
             menu_show_error(menu, "没有空间保存存档状态：\nROM 已占满卡带内存");
             menu->browser.reload = true;
             return;
         }
     }
-    rom_config_setting_set_savestates(menu->load.rom_path, &menu->load.rom_info, enabled);
+    rom_config_setting_set_savestates(menu->load.rom_path, &menu->load.rom_info, enabled, &menu->settings);
     menu->browser.reload = true;
 }
 
@@ -1355,7 +1355,7 @@ static void set_vpak_option (menu_t *menu, void *arg) {
     int port = (int) (uintptr_t) arg;
     bool enabled = (port != 0);
     if (enabled && !is_memory_expanded()) {
-        rom_config_setting_set_vpak(menu->load.rom_path, &menu->load.rom_info, false);
+        rom_config_setting_set_vpak(menu->load.rom_path, &menu->load.rom_info, false, &menu->settings);
         menu_show_error(menu, "虚拟手柄记忆卡需要 Expansion Pak");
         menu->browser.reload = true;
         return;
@@ -1367,7 +1367,7 @@ static void set_vpak_option (menu_t *menu, void *arg) {
         menu->browser.reload = true;
         return;
     }
-    rom_config_setting_set_vpak(menu->load.rom_path, &menu->load.rom_info, enabled);
+    rom_config_setting_set_vpak(menu->load.rom_path, &menu->load.rom_info, enabled, &menu->settings);
     if (enabled) {
         rom_config_setting_set_vpak_port(menu->load.rom_path, &menu->load.rom_info, port);
     }
@@ -1417,6 +1417,37 @@ static bool sc64ss_full_ram_title (const rom_info_t *rom_info) {
 // Pokemon Stadium 2 清除常驻 hook 所在的低页内存，只能使用借用引擎。
 static bool sc64ss_lp_alt_title (const rom_info_t *rom_info) {
     return memcmp(rom_info->game_code, "NP3", 3) == 0;
+}
+
+// SC64SS：Acclaim 系官方 ROM 在启动早期向 0x8000035C..0x80000384 写入 4 个数据字，
+// 会覆盖常规 Hook 门控/重装桩（0x360..0x3EF），导致开启 Hook 后启动黑屏或无法武装。
+// 这些游戏全部复用神游布局（门控/重装桩位于 0x240..0x2CF，经扫描确认它们不写该区域），
+// 而不是跳过 Hook，从而保留即时存档、读档与截图功能。
+static bool sc64ss_gate_240_title (const rom_info_t *rom_info) {
+    static const char codes[][3] = {
+        { 'N', 'B', 'S' },      // 全明星棒球 '99
+        { 'N', 'B', 'E' },      // 全明星棒球 2000
+        { 'N', 'A', 'S' },      // 全明星棒球 2001
+        { 'N', 'C', 'O' },      // 杰里米麦格拉思超级越野摩托赛 2000
+        { 'N', '2', 'M' },      // 劲爆美式橄榄球 2002
+        { 'N', 'P', '9' },      // 吃豆小姐-疯狂迷宫
+        { 'N', 'J', 'A' },      // NBA 大灌篮 2000
+        { 'N', 'B', '9' },      // NBA 大灌篮 99
+        { 'N', 'Q', 'B' },      // NFL 四分卫俱乐部 2000
+        { 'N', 'Q', 'C' },      // NFL 四分卫俱乐部 2001
+        { 'N', 'Q', '8' },      // NFL 四分卫俱乐部 98
+        { 'N', 'Q', '9' },      // NFL 四分卫俱乐部 99
+        { 'N', 'P', 'U' },      // 超能战队-光速救援
+        { 'N', 'C', 'Y' },      // 南方公园-厨师的爱心小屋
+        { 'N', 'W', 'V' },      // 世界冠军摔角后台摔角
+        { 'N', 'W', 'M' },      // 世界冠军摔角故意伤害
+    };
+    for (uint32_t k = 0; k < sizeof(codes) / sizeof(codes[0]); k++) {
+        if (memcmp(rom_info->game_code, codes[k], 3) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void set_slowmotion_option (menu_t *menu, void *arg) {
@@ -1877,7 +1908,6 @@ static component_context_menu_t set_vpak_options_menu = {
 // 关闭总开关只是启动时不启用它们，各子开关的设置仍保留。
 static char hook_master_text[sizeof("Hook 总开关（开启）")] = "Hook 总开关";
 static char hook_savestates_text[sizeof("即时存档（开启）")] = "即时存档";
-static char hook_vpak_text[sizeof("虚拟手柄记忆卡（开启）")] = "虚拟手柄记忆卡";
 static char hook_screenshots_text[sizeof("截图（开启）")] = "截图";
 static char hook_speed_text[sizeof("慢动作（开启）")] = "慢动作";
 static char rtc_visibility_text[sizeof("RTC（关闭；动物森林需关闭）")] = "RTC";
@@ -1916,7 +1946,7 @@ static void toggle_hook_option (menu_t *menu, void *arg) {
     (void) arg;
     rom_config_setting_set_hook_enabled(
         menu->load.rom_path, &menu->load.rom_info,
-        !menu->load.rom_info.settings.hook_enabled);
+        !menu->load.rom_info.settings.hook_enabled, &menu->settings);
     menu->browser.reload = true;
 }
 
@@ -1926,18 +1956,11 @@ static void toggle_savestate_option (menu_t *menu, void *arg) {
     set_savestate_option(menu, (void *) (uintptr_t) enabled);
 }
 
-static void toggle_vpak_option (menu_t *menu, void *arg) {
-    (void) arg;
-    bool enabled = !menu->load.rom_info.settings.vpak_enabled;
-    int port = enabled ? menu->load.rom_info.settings.vpak_port : 0;
-    set_vpak_option(menu, (void *) (uintptr_t) port);
-}
-
 static void toggle_screenshot_option (menu_t *menu, void *arg) {
     (void) arg;
     rom_config_setting_set_screenshots(
         menu->load.rom_path, &menu->load.rom_info,
-        !menu->load.rom_info.settings.screenshots_enabled);
+        !menu->load.rom_info.settings.screenshots_enabled, &menu->settings);
     menu->browser.reload = true;
 }
 
@@ -1965,8 +1988,6 @@ static void hook_menu_refresh(menu_t *menu) {
              menu->load.rom_info.settings.hook_enabled ? on : off);
     snprintf(hook_savestates_text, sizeof(hook_savestates_text), "即时存档（%s）",
              menu->load.rom_info.settings.savestates_enabled ? on : off);
-    snprintf(hook_vpak_text, sizeof(hook_vpak_text), "虚拟手柄记忆卡（%s）",
-             menu->load.rom_info.settings.vpak_enabled ? on : off);
     snprintf(hook_screenshots_text, sizeof(hook_screenshots_text), "截图（%s）",
              menu->load.rom_info.settings.screenshots_enabled ? on : off);
     snprintf(hook_speed_text, sizeof(hook_speed_text), "慢动作（%s）",
@@ -1977,7 +1998,6 @@ static component_context_menu_t set_hook_options_menu = {
     .list = {
     { .text = hook_master_text, .action = toggle_hook_option, .stay = true },
     { .text = hook_savestates_text, .action = toggle_savestate_option, .stay = true },
-    { .text = hook_vpak_text, .action = toggle_vpak_option, .stay = true },
     { .text = hook_screenshots_text, .action = toggle_screenshot_option, .stay = true },
     { .text = hook_speed_text, .action = toggle_speed_option, .stay = true },
     { .text = "保留空槽数量", .submenu = &set_savestate_spare_menu },
@@ -2168,7 +2188,13 @@ static void process (menu_t *menu) {
         }
     } else if (menu->actions.back) {
         sound_play_effect(SFX_EXIT);
-        menu->next_mode = MENU_MODE_BROWSER;
+        if (menu->load.load_history_id != -1) {
+            menu->next_mode = MENU_MODE_HISTORY;
+        } else if (menu->load.load_favorite_id != -1) {
+            menu->next_mode = MENU_MODE_FAVORITE;
+        } else {
+            menu->next_mode = MENU_MODE_BROWSER;
+        }
     } else if (menu->actions.options) {
         ui_components_context_menu_show(&options_context_menu);
         sound_play_effect(SFX_SETTING);
@@ -2537,7 +2563,9 @@ static void load (menu_t *menu) {
         ce_vpak = false;
         ce_shots = false;
     }
-    // SC64SS：先处理代码。有代码时，引擎位于 RAM 顶部的经典位置，
+    // SC64SS：神游（iQue）libultra 的识别（以及门控改放 0x240 的布局选择）在下面的启动段扫描中
+    // 按 ROM 内容完成：神游官方 ROM 不一定使用 B 开头的游戏代码（如时之笛官方简中、耀西故事等）。
+    // 先处理代码。有代码时，引擎位于 RAM 顶部的经典位置，
     // hook 也随之常驻（像借用模式之前一样）；没有代码时，
     // 此版本的唯一布局是借用。
     uint32_t tmp_cheats[MAX_CHEAT_CODE_ARRAYLIST_SIZE];
@@ -2581,7 +2609,7 @@ static void load (menu_t *menu) {
     // （区域字母为 '*' 时匹配所有区域的代码）
     static const struct { char code[4]; bool watch_reads; bool resident; bool scratch_hi; bool lp_alt; } sc64ss_titles[] = {
         { {'N', 'B', 'K', 'E'}, false, false, false, false },     // 班卓熊大冒险
-        { {'N', 'G', 'E', 'E'}, false, false, true, false },      // 黄金眼 007
+        { {'N', 'G', 'E', '*'}, false, false, true, false },      // 黄金眼 007（US NGEE / EU NGEP / JP NGEJ 等全区域）
         { {'N', 'P', '3', '*'}, true, false, false, true },       // 宝可梦竞技场 2
     };
     bool ce_watch_reads = menu->load.rom_info.settings.watch_reads;
@@ -2724,6 +2752,104 @@ static void load (menu_t *menu) {
         ce_vpak = false;
         ce_shots = false;
     }
+    // SC64SS：启动前扫描 ROM 的前 1 MiB（IPL3 将其复制到入口点）：
+    //  - 记录所有 `mtc0 rt, $18`（WatchLo 写入），启动修补器把它们 NOP 掉；
+    //  - 识别神游（iQue）libultra：`sw *, 0x388(base)` 之前 40 条指令内有 `lui base, 0x8000`
+    //    （iQue 的 osInitialize 把 __osBbIsBb 写到 0x80000388）。这类 ROM 的 libultra 启动参数
+    //    __osBb* 占据 0x35C..0x3BC，Hook 门控/重装桩必须改放 0x240（否则第一次中断就会把这些
+    //    参数覆盖成代码字节，游戏黑屏）。神游官方 ROM 不一定有 B 开头的游戏代码，因此按内容识别；
+    //  - 早期 libultra 用 `sw r?, 0x180/0x184/0x188/0x18C(base)` 四条连续指令安装异常向量
+    //    （base=0x80000000；神游官方 ROM 基本都是这种代码）。引擎的 Watch 重定位假设 base 是
+    //    0x80000180（或按偏移修正），无法处理这种形态，而且 base 之后还会被游戏复用
+    //    （例如紧跟其后的 osWritebackDCache 调用）。因此直接在 RAM 中把这四条存储指令的偏移各减
+    //    0x60，让游戏自己写到 0x120..0x12C，0x180 保持引擎跳转；寄存器完全不动。
+    static uint32_t sc64ss_boot_patches[2 * 256];
+    uint32_t sc64ss_n_patches = 0;
+    bool sc64ss_ique_lib = false;
+    if (ce_cheats || ce_states || ce_vpak || ce_shots) {
+        uint8_t *raw = malloc(65536 + 16);
+        if (raw) {
+            uint32_t *abuf = (uint32_t *) (((uintptr_t) raw + 15) & ~(uintptr_t) 15);
+            uint32_t tail[40];
+            memset(tail, 0, sizeof(tail));
+            uint32_t n_watch = 0, n_vec = 0;
+            for (uint32_t off = 0; off < 0x100000; off += 65536) {
+                data_cache_hit_writeback_invalidate(abuf, 65536);
+                dma_read(abuf, 0x10001000 + off, 65536);
+                uint32_t nwords = 65536 / 4;
+                for (uint32_t i = 0; i < nwords; i++) {
+                    uint32_t w = abuf[i];
+                    if ((w & 0xFFE0FFFF) == 0x40809000) {
+                        if (n_watch < 8) {
+                            uint32_t ram = (uint32_t) menu->load.rom_info.boot_address + off + 4 * i;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = ram;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = 0;
+                            sc64ss_n_patches++;
+                            n_watch++;
+                            debugf("SC64SS: WatchLo write at 0x%08lX -> nop\n", (unsigned long) ram);
+                        }
+                    } else if (!sc64ss_ique_lib && ((w >> 26) == 0x2B) && ((w & 0xFFFF) == 0x388)) {
+                        uint32_t base_reg = (w >> 21) & 0x1F;
+                        uint32_t gw = off / 4 + i;
+                        for (uint32_t back = 1; (back <= 40) && (gw >= back); back++) {
+                            uint32_t pg = gw - back;
+                            uint32_t pw;
+                            if (pg >= off / 4) {
+                                pw = abuf[pg - off / 4];
+                            } else if ((off / 4 >= 40) && (pg >= off / 4 - 40)) {
+                                pw = tail[pg - (off / 4 - 40)];
+                            } else {
+                                break;
+                            }
+                            if (((pw >> 26) == 0x0F) && (((pw >> 16) & 0x1F) == base_reg)) {
+                                if ((pw & 0xFFFF) == 0x8000) {
+                                    sc64ss_ique_lib = true;
+                                    debugf("SC64SS: iQue libultra signature at ROM 0x%lX (lui base,0x8000 -> sw 0x388)\n", (unsigned long) (0x1000 + off + 4 * i));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    if ((n_vec < 8) && (i + 3 < nwords) && ((w >> 26) == 0x2B) && ((w & 0xFFFF) == 0x180)) {
+                        uint32_t w1 = abuf[i + 1], w2 = abuf[i + 2], w3 = abuf[i + 3];
+                        uint32_t base_reg = (w >> 21) & 0x1F;
+                        if (((w1 >> 26) == 0x2B) && ((w1 & 0xFFFF) == 0x184) && (((w1 >> 21) & 0x1F) == base_reg) &&
+                            ((w2 >> 26) == 0x2B) && ((w2 & 0xFFFF) == 0x188) && (((w2 >> 21) & 0x1F) == base_reg) &&
+                            ((w3 >> 26) == 0x2B) && ((w3 & 0xFFFF) == 0x18C) && (((w3 >> 21) & 0x1F) == base_reg)) {
+                            uint32_t ram = (uint32_t) menu->load.rom_info.boot_address + off + 4 * i;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = ram;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = w - 0x60u;
+                            sc64ss_n_patches++;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = ram + 4;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = w1 - 0x60u;
+                            sc64ss_n_patches++;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = ram + 8;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = w2 - 0x60u;
+                            sc64ss_n_patches++;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = ram + 12;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = w3 - 0x60u;
+                            sc64ss_n_patches++;
+                            n_vec++;
+                            i += 3;
+                            debugf("SC64SS: E_VEC stores at 0x%08lX: directly relocated to 0x120..0x12C (base register untouched)\n", (unsigned long) ram);
+                        }
+                    }
+                }
+                memcpy(tail, &abuf[nwords - 40], sizeof(tail));
+            }
+            free(raw);
+        }
+    }
+    // Acclaim 系官方 ROM 同样需要把门控/重装桩搬到 0x240，避开其启动阶段对 0x35C..0x384 的写入。
+    if (sc64ss_gate_240_title(&menu->load.rom_info)) {
+        sc64ss_ique_lib = true;
+    }
+    // 黄金眼 007 使用 0x2A8 暂存区的监视器；0x240 布局配套的监视器会把暂存区放回
+    // 0x010（覆盖游戏位于 0x000..0x07F 的 TLB 重填处理程序），因此强制保持常规门控布局。
+    if (ce_scratch_hi) {
+        sc64ss_ique_lib = false;
+    }
+    menu->boot_params->hook_gate_iq = sc64ss_ique_lib;
     if (ce_cheats || ce_states || ce_vpak || ce_shots) {
         if ((cheat_item_count == 2) && !ce_states && !ce_vpak && !ce_shots) {
             debugf("Cheats enabled, but no cheats found\n");
@@ -2807,6 +2933,9 @@ static void load (menu_t *menu) {
                             // 到菜单”会将此制式带回引导加载程序：NTSC 主机上的 PAL 游戏
                             // 会使菜单停留在 PAL，导致 NTSC 电视画面滚动
                             sc64ss_cfg[27] = (sc64ss_cfg[27] & ~0x700000UL) | 0x400000UL | (((uint32_t) get_tv_type() & 3) << 20);
+                            if (sc64ss_ique_lib) {
+                                sc64ss_cfg[27] |= 0x40000;                   // hook_cfg.spare 第 18 位：0x240 门控布局（神游 / Acclaim）
+                            }
                             if (ce_direct) {
                                 sc64ss_cfg[27] |= 0x10000;                   // hook_cfg.spare 第 16 位：卡带直连（供 PC 工具使用；blob 已知）
                                 if (menu->boot_params->hook_lp_alt) {
@@ -2869,19 +2998,27 @@ static void load (menu_t *menu) {
                             if (ce_borrowed && !ce_direct) {
                                 // 监视器，由向量页门控从卡带就地运行
                                 const uint32_t *mon = sc64ss_monitor_blob;
+                                uint32_t mon_size = sc64ss_monitor_blob_size;
                                 static uint32_t sc64ss_monitor_copy[SC64SS_MONITOR_LEN / 4] __attribute__((aligned(16)));
                                 if (ce_scratch_hi) {
                                     // 相同的代码，但寄存器暂存区位于 0x2A8：将不同的字
-                                    // 应用到副本上（hook_blob.c，由 build.sh 生成）
+                                    // 应用到副本上（hook_blob.c，由 build.sh 生成）。
+                                    // 黄金眼 007 的 TLB 重填处理程序位于 0x000..0x07F，
+                                    // 绝不能使用默认暂存区（0x010）或 iQue 监视器的暂存区。
                                     memcpy(sc64ss_monitor_copy, sc64ss_monitor_blob, sc64ss_monitor_blob_size);
                                     for (uint32_t i = 0; i < sc64ss_monitor_hi_patch_pairs; i++) {
                                         sc64ss_monitor_copy[sc64ss_monitor_hi_patch[2 * i]] = sc64ss_monitor_hi_patch[2 * i + 1];
                                     }
                                     mon = sc64ss_monitor_copy;
+                                } else if (sc64ss_ique_lib) {
+                                    // 0x240 门控布局：安装器把门控装到 0x240（避开神游 __osBb* 启动参数与 Acclaim 启动数据 0x35C..0x3BC）
+                                    mon = sc64ss_monitor_iq_blob;
+                                    mon_size = sc64ss_monitor_iq_blob_size;
                                 }
-                                data_cache_hit_writeback((void *) mon, sc64ss_monitor_blob_size);
-                                dma_write(mon, SC64SS_MONITOR_PI, ((sc64ss_monitor_blob_size + 1) & ~1));
-                                debugf("SC64SS: borrowed-RAM mode, monitor %lu bytes at 0x%08lX%s\n", (unsigned long) sc64ss_monitor_blob_size, (unsigned long) SC64SS_MONITOR_PI, ce_scratch_hi ? " (scratch at 0x2A8)" : "");
+                                data_cache_hit_writeback((void *) mon, mon_size);
+                                dma_write(mon, SC64SS_MONITOR_PI, ((mon_size + 1) & ~1));
+                                debugf("SC64SS: borrowed-RAM mode, monitor %lu bytes at 0x%08lX%s\n", (unsigned long) mon_size, (unsigned long) SC64SS_MONITOR_PI,
+                                       ce_scratch_hi ? " (scratch at 0x2A8)" : sc64ss_ique_lib ? " (iQue gate at 0x240)" : "");
                                 {   // 监视器保存在数据缓冲区中的帧缓冲历史（monitor.S VIHIST）：
                                     // 来自上一款游戏的陈旧数据会被清除（卡带直连启动时的镜像写入会覆盖它）
                                     static uint32_t sc64ss_vihist[4] __attribute__((aligned(16)));
@@ -2893,35 +3030,10 @@ static void load (menu_t *menu) {
                         }
                     }
                 }
-                // SC64SS：libultra 2.0K+（Smash Bros、Paper Mario、Pokemon Stadium、
-                // Turok 2、Resident Evil 2、Diddy Kong Racing……）会在
-                // __osInitialize_common 中写入 CP0 WatchLo，从而在游戏安装异常
-                // 处理程序之前解除引擎的监视点：此后代码和 hook 都永远不会
-                // 运行。查找启动段中所有 `mtc0 rt, $18`
-                // （1 MiB 的 IPL3 从 ROM 0x1000 复制到入口点），并让
-                // 启动修补器在该复制后将其 NOP 掉。游戏中没有其他内容会写入
-                // WatchLo。
+                // SC64SS：WatchLo 写入的 NOP、神游（iQue）libultra 识别与异常向量存储指令的预修补
+                // 已在前面统一扫描完成（sc64ss_boot_patches / sc64ss_n_patches / sc64ss_ique_lib）。
+                // 这里只补充针对特定标题的启动补丁。
                 {
-                    static uint32_t sc64ss_boot_patches[2 * 192];
-                    uint32_t n_patches = 0;
-                    uint8_t *raw = malloc(65536 + 16);
-                    if (raw) {
-                        uint32_t *abuf = (uint32_t *) (((uintptr_t) raw + 15) & ~(uintptr_t) 15);
-                        for (uint32_t off = 0; (off < 0x100000) && (n_patches < 8); off += 65536) {
-                            data_cache_hit_writeback_invalidate(abuf, 65536);
-                            dma_read(abuf, 0x10001000 + off, 65536);
-                            for (uint32_t i = 0; (i < 65536 / 4) && (n_patches < 8); i++) {
-                                if ((abuf[i] & 0xFFE0FFFF) == 0x40809000) {
-                                    uint32_t ram = (uint32_t) menu->load.rom_info.boot_address + off + 4 * i;
-                                    sc64ss_boot_patches[2 * n_patches] = ram;
-                                    sc64ss_boot_patches[2 * n_patches + 1] = 0;
-                                    n_patches++;
-                                    debugf("SC64SS: WatchLo write at 0x%08lX -> nop\n", ram);
-                                }
-                            }
-                        }
-                        free(raw);
-                    }
                     // SC64SS：在启动时解压其 libultra 的游戏（Mario Tennis、Excitebike
                     // 64）会从上述扫描无法看到的代码中写入 WatchLo，导致引擎的
                     // 监视点在写入向量之前就消失了（见 README 的“压缩代码
@@ -2986,13 +3098,13 @@ static void load (menu_t *menu) {
                                 0x00000000,                             // 0x2F4 nop
                             };
                             for (uint32_t i = 0; i < 20; i++) {
-                                sc64ss_boot_patches[2 * n_patches] = 0x800002A8 + 4 * i;
-                                sc64ss_boot_patches[2 * n_patches + 1] = stub[i];
-                                n_patches++;
+                                sc64ss_boot_patches[2 * sc64ss_n_patches] = 0x800002A8 + 4 * i;
+                                sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = stub[i];
+                                sc64ss_n_patches++;
                             }
-                            sc64ss_boot_patches[2 * n_patches] = s->site;
-                            sc64ss_boot_patches[2 * n_patches + 1] = s->hook;
-                            n_patches++;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = s->site;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = s->hook;
+                            sc64ss_n_patches++;
                             debugf("SC64SS: compressed-code scrub for %.4s: site 0x%08lX, scan 0x%08lX..0x%08lX, stub at 0x2A8\n", s->code, (unsigned long) s->site, (unsigned long) s->start, (unsigned long) s->end);
                             break;
                         }
@@ -3022,26 +3134,26 @@ static void load (menu_t *menu) {
                             0x0C00004C, 0x24A55231, 0x02002025, 0x080006A9, 0x00000000
                         };
                         for (uint32_t i = 0; i < sizeof(pdprobe_stub) / sizeof(pdprobe_stub[0]); i++) {
-                            sc64ss_boot_patches[2 * n_patches] = 0x80000200 + 4 * i;
-                            sc64ss_boot_patches[2 * n_patches + 1] = pdprobe_stub[i];
-                            n_patches++;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = 0x80000200 + 4 * i;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = pdprobe_stub[i];
+                            sc64ss_n_patches++;
                         }
                         for (uint32_t i = 0; i < sizeof(pdprobe_stub2) / sizeof(pdprobe_stub2[0]); i++) {
-                            sc64ss_boot_patches[2 * n_patches] = 0x80000280 + 4 * i;
-                            sc64ss_boot_patches[2 * n_patches + 1] = pdprobe_stub2[i];
-                            n_patches++;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches] = 0x80000280 + 4 * i;
+                            sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = pdprobe_stub2[i];
+                            sc64ss_n_patches++;
                         }
-                        sc64ss_boot_patches[2 * n_patches] = 0x80001878;    // 主线程入口 -> 存根 2（addiu a2, a2, 0x0280）
-                        sc64ss_boot_patches[2 * n_patches + 1] = 0x24C60280;
-                        n_patches++;
-                        sc64ss_boot_patches[2 * n_patches] = 0x8000182C;
-                        sc64ss_boot_patches[2 * n_patches + 1] = 0x0C000080;    // jal 0x70000200
-                        n_patches++;
-                        debugf("SC64SS: PD boot probe planted (%lu patches)\n", (unsigned long) n_patches);
+                        sc64ss_boot_patches[2 * sc64ss_n_patches] = 0x80001878;    // 主线程入口 -> 存根 2（addiu a2, a2, 0x0280）
+                        sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = 0x24C60280;
+                        sc64ss_n_patches++;
+                        sc64ss_boot_patches[2 * sc64ss_n_patches] = 0x8000182C;
+                        sc64ss_boot_patches[2 * sc64ss_n_patches + 1] = 0x0C000080;    // jal 0x70000200
+                        sc64ss_n_patches++;
+                        debugf("SC64SS: PD boot probe planted (%lu patches)\n", (unsigned long) sc64ss_n_patches);
                     }
 #endif
-                    menu->boot_params->boot_patches = n_patches ? sc64ss_boot_patches : NULL;
-                    menu->boot_params->boot_patch_count = n_patches;
+                    menu->boot_params->boot_patches = sc64ss_n_patches ? sc64ss_boot_patches : NULL;
+                    menu->boot_params->boot_patch_count = sc64ss_n_patches;
                 }
             } else {
                 debugf("Failed to allocate memory for cheat list\n");
@@ -3053,12 +3165,15 @@ static void load (menu_t *menu) {
 
     menu->boot_params->clear_rdram = menu->load.rom_info.settings.clear_rdram_enabled;
 
-    // SC64SS：将复位键设置为重启游戏（菜单设置）：复位后出现的菜单
-    // 会再次启动此 ROM（view_startup_init）。因消息而停止的启动
-    // 不会被记录。
-    if (menu->settings.reset_restarts_rom && (menu->next_mode == MENU_MODE_BOOT)) {
+    // SC64SS：记录本次启动的 ROM 路径（保存在 SD 上的 menu/config.ini）。
+    // 复位键重启游戏，以及从游戏内 Hook 面板退出回菜单时回到该 ROM 的加载界面，
+    // 都使用这条记录；因消息而停止的启动不会被记录。
+    if (menu->next_mode == MENU_MODE_BOOT) {
         free(menu->settings.reset_rom_path);
         menu->settings.reset_rom_path = strdup(path_get(menu->load.rom_path));
+        menu->settings.reset_rom_source =
+            (menu->load.load_history_id != -1) ? 1 :
+            (menu->load.load_favorite_id != -1) ? 2 : 0;
         settings_save(&menu->settings);
     }
 }
@@ -3100,6 +3215,9 @@ void view_load_rom_init (menu_t *menu) {
     if (usb_preset) {
         usb_preset = false;                 // SC64SS：路径已经是视图自己的了
         rom_filename = path_last_get(menu->load.rom_path);
+    } else if (menu->load.return_rom_pending) {
+        menu->load.return_rom_pending = false;  // SC64SS：从 Hook 退出，保留启动阶段设置好的 rom_path
+        rom_filename = path_last_get(menu->load.rom_path);
     } else
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     // SC64SS：只有启动时的自动加载会带着待加载状态和已设置的路径到达；
@@ -3136,7 +3254,7 @@ void view_load_rom_init (menu_t *menu) {
     show_autoload_message = false;
 
     debugf("Load ROM: loading ROM info from %s\n", path_get(menu->load.rom_path));
-    rom_err_t err = rom_config_load(menu->load.rom_path, &menu->load.rom_info);
+    rom_err_t err = rom_config_load(menu->load.rom_path, &menu->load.rom_info, &menu->settings);
     if (err != ROM_OK) {
         path_free(menu->load.rom_path);
         menu->load.rom_path = NULL;
@@ -3207,8 +3325,10 @@ void view_load_rom_display (menu_t *menu, surface_t *display) {
     }
 
     if (menu->next_mode != MENU_MODE_LOAD_ROM && menu->next_mode != MENU_MODE_DATEL_CODE_EDITOR) {
-        if (menu->next_mode != MENU_MODE_HOTKEYS) {   // SC64SS：快捷键页面会返回到此 ROM，
-            menu->load.load_history_id = -1;          // 无论它从何处打开
+        if ((menu->next_mode != MENU_MODE_HOTKEYS) &&     // SC64SS：快捷键页面会返回到此 ROM，
+            (menu->next_mode != MENU_MODE_HISTORY) &&    // 历史/收藏由对应视图取走来源索引，
+            (menu->next_mode != MENU_MODE_FAVORITE)) {   // 以便返回时高亮原来的条目
+            menu->load.load_history_id = -1;
             menu->load.load_favorite_id = -1;
         }
         deinit();

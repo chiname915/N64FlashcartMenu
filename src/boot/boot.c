@@ -229,7 +229,7 @@ void boot (boot_params_t *params) {
     // 会如此识别）：不安装任何内容，零售方式会修补非零售版的
     // 引导代码，游戏则照常运行（菜单也会让该例程不介入）
     bool cheats_installed = (libdragon && (handoff == 0)) ? false :
-        cheats_install(cic_type, params->cheat_list, params->hook_blob, params->hook_size, params->boot_patches, params->boot_patch_count, params->hook_borrowed, params->watch_reads, libdragon, params->hook_staging_pi, params->hook_monitor_pi, params->hook_lp_alt);
+        cheats_install(cic_type, params->cheat_list, params->hook_blob, params->hook_size, params->boot_patches, params->boot_patch_count, params->hook_borrowed, params->watch_reads, libdragon, params->hook_staging_pi, params->hook_monitor_pi, params->hook_lp_alt, params->hook_gate_iq);
 
     if (libdragon && (handoff != 0) && cheats_installed) {
         boot_libdragon_stage(base, handoff);

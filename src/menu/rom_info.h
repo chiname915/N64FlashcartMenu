@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "path.h"
+#include "settings.h"
 
 /** @brief 共享 ROM 图片资源目录（相对于存储前缀）。 */
 #define ROM_ART_BASE_DIRECTORY "menu/metadata"
@@ -156,6 +157,7 @@ typedef struct {
     bool libdragon;                /**< 启动代码为 libdragon 的（其横幅位于 IPL3 中） */
     bool libdragon_old;            /**< libdragon 在其自有启动代码之前的入口代码（2010-2023）：零售版启动代码，游戏在启动时复制自己的向量，因此该例程无法随行 */
     bool libdragon_handoff;        /**< libdragon 的启动代码在该例程预期之处将控制权交给游戏（恰好找到一次）；否则该例程不介入 */
+    bool ique;                     /**< 神游（iQue）官方 ROM：运行库/启动方式与通用 Hook 引擎不兼容，启动时自动跳过 Hook */
     char title[20];                 /**< ROM 头中定义的标题 */
 
     union {
@@ -255,9 +257,10 @@ bool rom_info_get_cic_seed(rom_info_t *rom_info, uint8_t *seed);
  * 
  * @param path 路径结构体指针
  * @param rom_info ROM 信息结构体指针
+ * @param defaults 菜单全局设置（未提供 ini 键时的默认值来源）
  * @return rom_err_t 错误码
  */
-rom_err_t rom_config_load(path_t *path, rom_info_t *rom_info);
+rom_err_t rom_config_load(path_t *path, rom_info_t *rom_info, const settings_t *defaults);
 
 /**
  * @brief 获取 ROM 的 CIC 类型。
@@ -342,15 +345,15 @@ rom_err_t rom_config_setting_set_rtc_enabled (path_t *path, rom_info_t *rom_info
  * @param enabled true 以存档状态钩子启动 ROM，false 禁用
  * @return rom_err_t 错误码
  */
-rom_err_t rom_config_setting_set_hook_enabled (path_t *path, rom_info_t *rom_info, bool enabled);
-rom_err_t rom_config_setting_set_screenshots (path_t *path, rom_info_t *rom_info, bool enabled);
-rom_err_t rom_config_setting_set_savestates (path_t *path, rom_info_t *rom_info, bool enabled);
+rom_err_t rom_config_setting_set_hook_enabled (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults);
+rom_err_t rom_config_setting_set_screenshots (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults);
+rom_err_t rom_config_setting_set_savestates (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults);
 rom_err_t rom_config_setting_set_savestates_spare (path_t *path, rom_info_t *rom_info, int spare);
 
 /**
  * @brief SC64SS：设置 ROM 的虚拟手柄记忆卡选项。
  */
-rom_err_t rom_config_setting_set_vpak (path_t *path, rom_info_t *rom_info, bool enabled);
+rom_err_t rom_config_setting_set_vpak (path_t *path, rom_info_t *rom_info, bool enabled, const settings_t *defaults);
 rom_err_t rom_config_setting_set_vpak_port (path_t *path, rom_info_t *rom_info, int port);
 rom_err_t rom_config_setting_set_hook_borrowed (path_t *path, rom_info_t *rom_info, bool enabled);
 

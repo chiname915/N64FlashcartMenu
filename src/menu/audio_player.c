@@ -32,6 +32,17 @@
 #define FLAC_READ_FRAMES       (1152)  /* 每次 wave_read 迭代的采样数 */
 #define FLAC_IO_BUFFER_SIZE     (8 * 1024)
 
+/* SC64SS：MP3 预解码环。
+ * 原来每一块混音缓冲都在 wave_read 里同步调用 minimp3 解码（外加 SD 读），
+ * 一帧 16.7ms 里要额外解 1~2 帧 MP3，列表翻动时就掉帧。现在 MP3 先解码进
+ * 这个 PCM 环：wave_read 只做 memcpy，真正耗时的解码与读盘由
+ * audioplayer_pump() 在主循环等待显示缓冲的空档按时间预算推进。 */
+#define MP3_INPUT_BUFFER_SIZE   (32 * 1024)   /* 压缩数据缓冲（原来 16 KiB） */
+#define MP3_RING_FRAMES         (8192)        /* 8192 帧立体声 16 位 ≈ 32 KiB，约 0.19 s @44.1 kHz */
+#define MP3_MAX_FRAME_FRAMES    (MINIMP3_MAX_SAMPLES_PER_FRAME / 2)
+#define MP3_PUMP_FILL_STEP      (8 * 1024)    /* 闲时单次最多读盘字节数，避免一次长阻塞 */
+#define MP3_PLAY_PREFILL_US     (120000)      /* 开始播放前一次性把 PCM 环灌满的预算 */
+
 
 typedef enum {
     AUDIO_FORMAT_MP3,
@@ -63,9 +74,11 @@ typedef struct {
 
     /* MP3 专用 */
     size_t data_start;
-    uint8_t buffer[16 * 1024];
+    uint8_t buffer[MP3_INPUT_BUFFER_SIZE];
     uint8_t *buffer_ptr;
     size_t buffer_left;
+    bool mp3_eof;
+    int16_t pcm_buf[MINIMP3_MAX_SAMPLES_PER_FRAME];
     mp3dec_t dec;
     mp3dec_frame_info_t info;
 
@@ -83,6 +96,10 @@ typedef struct {
 typedef struct {
     audio_track_t current;
     waveform_t wave;
+    /* SC64SS：MP3 预解码 PCM 环（帧为单位，每帧 channels 个 int16）。 */
+    int16_t *mp3_ring;
+    uint32_t mp3_ring_r;    /* 消费位置（累计帧数） */
+    uint32_t mp3_ring_w;    /* 解码写入位置（累计帧数） */
 } mp3player_t;
 
 static mp3player_t *p = NULL;
@@ -198,9 +215,12 @@ static void mp3_reset_decoder (audio_track_t *t) {
     t->seek_predecode_frames = 0;
     t->buffer_ptr = t->buffer;
     t->buffer_left = 0;
+    t->mp3_eof = false;
 }
 
-static void mp3_fill_buffer (audio_track_t *t) {
+/* SC64SS：补数据。max_read 限制这一次最多从 SD 读多少，闲时预解码时可以
+ * 分几次小读（每次 8 KiB）而不是一次阻塞读完 32 KiB。 */
+static void mp3_fill_buffer_upto (audio_track_t *t, size_t max_read) {
     if (feof(t->f)) return;
     if (t->buffer_left >= ALIGN(MAX_FREE_FORMAT_FRAME_SIZE, FS_SECTOR_SIZE)) return;
 
@@ -209,7 +229,16 @@ static void mp3_fill_buffer (audio_track_t *t) {
     }
     t->buffer_ptr = t->buffer;
 
-    t->buffer_left += fread(t->buffer + t->buffer_left, 1, sizeof(t->buffer) - t->buffer_left, t->f);
+    size_t room = sizeof(t->buffer) - t->buffer_left;
+    if (room > max_read) room = max_read;
+    if (room > 0) {
+        t->buffer_left += fread(t->buffer + t->buffer_left, 1, room, t->f);
+    }
+    t->file_pos = ftell(t->f);
+}
+
+static void mp3_fill_buffer (audio_track_t *t) {
+    mp3_fill_buffer_upto(t, sizeof(t->buffer));
 }
 
 static void mp3_calculate_duration (audio_track_t *t, int samples) {
@@ -228,6 +257,81 @@ static void mp3_calculate_duration (audio_track_t *t, int samples) {
             t->duration = data_size / (t->bitrate / 8);
         }
     }
+}
+
+
+/* --- SC64SS：MP3 预解码环 --- */
+
+static void mp3_ring_reset (void) {
+    if (!p) return;
+    p->mp3_ring_r = 0;
+    p->mp3_ring_w = 0;
+    p->current.mp3_eof = false;
+}
+
+/* 解码一帧 MP3 直接写入 PCM 环。fill_step 限制单次 SD 读的大小；
+ * 调用者保证环里至少有一帧的空间。 */
+static bool mp3_ring_decode_one (audio_track_t *t, size_t fill_step) {
+    if (!p || !p->mp3_ring || !t->f || t->mp3_eof) return false;
+
+    for (int tries = 0; tries < 16; tries++) {
+        mp3_fill_buffer_upto(t, fill_step);
+        if (ferror(t->f)) {
+            t->mp3_eof = true;
+            return false;
+        }
+        int samples = mp3dec_decode_frame(&t->dec, t->buffer_ptr, t->buffer_left, t->pcm_buf, &t->info);
+        if (samples > 0) {
+            int ch = t->channels;
+            if (ch < 1 || ch > 2) ch = 2;
+            if (t->seek_predecode_frames > 0) {
+                t->seek_predecode_frames -= 1;
+                memset(t->pcm_buf, 0, (size_t) samples * ch * sizeof(int16_t));
+            }
+            uint32_t pos = p->mp3_ring_w % MP3_RING_FRAMES;
+            uint32_t first = MP3_RING_FRAMES - pos;
+            if (first > (uint32_t) samples) first = (uint32_t) samples;
+            memcpy(&p->mp3_ring[pos * ch], t->pcm_buf, (size_t) first * ch * sizeof(int16_t));
+            if (first < (uint32_t) samples) {
+                memcpy(p->mp3_ring, t->pcm_buf + first * ch,
+                       (size_t) (samples - first) * ch * sizeof(int16_t));
+            }
+            p->mp3_ring_w += (uint32_t) samples;
+            t->buffer_ptr += t->info.frame_bytes;
+            t->buffer_left -= t->info.frame_bytes;
+            return true;
+        }
+        t->buffer_ptr += t->info.frame_bytes;
+        t->buffer_left -= t->info.frame_bytes;
+        if (t->info.frame_bytes == 0) {
+            t->mp3_eof = true;
+            return false;
+        }
+    }
+    return false;
+}
+
+/* 在时间预算内把 PCM 环灌满（或直到曲目结束）。不检查 is_playing，
+ * 以便 audioplayer_play() 在开始播放前做一次预充。 */
+static void mp3_ring_pump (uint32_t budget_us) {
+    if (!p || !p->mp3_ring || !p->current.loaded) return;
+    if (p->current.format != AUDIO_FORMAT_MP3 || p->current.mp3_eof) return;
+
+    uint32_t t0 = get_ticks();
+    for (;;) {
+        uint32_t used = p->mp3_ring_w - p->mp3_ring_r;
+        if (used + MP3_MAX_FRAME_FRAMES > MP3_RING_FRAMES) break;   /* 环已满 */
+        if (!mp3_ring_decode_one(&p->current, MP3_PUMP_FILL_STEP)) {
+            if (p->current.mp3_eof) break;
+        }
+        if (TICKS_DISTANCE(t0, get_ticks()) >= (int32_t) TICKS_FROM_US(budget_us)) break;
+    }
+}
+
+void audioplayer_pump (uint32_t budget_us) {
+    if (!p || !p->current.loaded) return;
+    if (!audioplayer_is_playing()) return;
+    mp3_ring_pump(budget_us);
 }
 
 
@@ -428,6 +532,11 @@ static bool track_is_finished (audio_track_t *t) {
         return t->total_pcm_frames > 0
             && t->current_pcm_frame >= t->total_pcm_frames;
     }
+    /* SC64SS：有预解码环时，输入读到头不代表 PCM 已播完——环里还有存货。 */
+    if (p && p->mp3_ring) {
+        if (p->mp3_ring_r != p->mp3_ring_w) return false;
+        if (t->mp3_eof) return true;
+    }
     return feof(t->f) && (t->buffer_left == 0);
 }
 
@@ -516,18 +625,52 @@ static void mp3player_wave_read (void *ctx, samplebuffer_t *sbuf, int wpos, int 
         return;
     }
 
-    int16_t pcm_buf[MINIMP3_MAX_SAMPLES_PER_FRAME];
+    if (p->mp3_ring) {
+        /* SC64SS：正常路径——从预解码环取 PCM，wave_read 在这里几乎零开销。
+         * 只有环被耗尽时才同步解码一帧兜底（正常由 audioplayer_pump 补给）。 */
+        int ch = t->channels;
+        if (ch < 1 || ch > 2) ch = 2;
 
+        while (wlen > 0) {
+            uint32_t avail = p->mp3_ring_w - p->mp3_ring_r;
+            if (avail == 0) {
+                if (!mp3_ring_decode_one(t, sizeof(t->buffer))) {
+                    /* 曲目结束（或读盘错误）：用静音填满本次请求。 */
+                    short *out = (short *)(samplebuffer_append(sbuf, wlen));
+                    memset(out, 0, (size_t) wlen * ch * sizeof(short));
+                    wlen = 0;
+                    break;
+                }
+                avail = p->mp3_ring_w - p->mp3_ring_r;
+            }
+
+            int take = (avail < (uint32_t) wlen) ? (int) avail : wlen;
+            short *out = (short *)(samplebuffer_append(sbuf, take));
+            uint32_t pos = p->mp3_ring_r % MP3_RING_FRAMES;
+            uint32_t first = MP3_RING_FRAMES - pos;
+            if (first > (uint32_t) take) first = (uint32_t) take;
+            memcpy(out, &p->mp3_ring[pos * ch], (size_t) first * ch * sizeof(int16_t));
+            if (first < (uint32_t) take) {
+                memcpy(out + first * ch, p->mp3_ring,
+                       (size_t) (take - first) * ch * sizeof(int16_t));
+            }
+            p->mp3_ring_r += (uint32_t) take;
+            wlen -= take;
+        }
+        return;
+    }
+
+    /* 预解码环不可用（内存不足）时的原有逐帧直接解码路径 */
     while (wlen > 0) {
         mp3_fill_buffer(t);
         t->file_pos = ftell(t->f);
 
-        int samples = mp3dec_decode_frame(&t->dec, t->buffer_ptr, t->buffer_left, pcm_buf, &t->info);
+        int samples = mp3dec_decode_frame(&t->dec, t->buffer_ptr, t->buffer_left, t->pcm_buf, &t->info);
 
         if (samples > 0) {
             int pcm_bytes = samples * t->info.channels * sizeof(int16_t);
             short *out = (short *)(samplebuffer_append(sbuf, samples));
-            memcpy(out, pcm_buf, pcm_bytes);
+            memcpy(out, t->pcm_buf, pcm_bytes);
 
             if (t->seek_predecode_frames > 0) {
                 t->seek_predecode_frames -= 1;
@@ -560,6 +703,12 @@ audioplayer_err_t audioplayer_init (void) {
     p = calloc(1, sizeof(mp3player_t));
     if (p == NULL) return AUDIOPLAYER_ERR_OUT_OF_MEM;
 
+    /* SC64SS：MP3 预解码环（32 KiB）。分配失败时 wave_read 自动退回
+     * 原来的逐帧解码路径，不影响播放。 */
+    p->mp3_ring = malloc((size_t) MP3_RING_FRAMES * 2 * sizeof(int16_t));
+    p->mp3_ring_r = 0;
+    p->mp3_ring_w = 0;
+
     p->wave = (waveform_t) {
         .name = "mp3player",
         .bits = 16,
@@ -578,6 +727,8 @@ audioplayer_err_t audioplayer_init (void) {
 void audioplayer_deinit (void) {
     if (!p) return;
     audioplayer_unload();
+    free(p->mp3_ring);
+    p->mp3_ring = NULL;
     free(p);
     p = NULL;
 }
@@ -593,6 +744,7 @@ audioplayer_err_t audioplayer_load_ex (char *path, bool extract_cover_art) {
                                        extract_cover_art ? ID3_FLAG_EXTRACT_ART : 0);
     if (err != AUDIOPLAYER_OK) return err;
 
+    mp3_ring_reset();
     p->wave.channels = p->current.channels;
     p->wave.frequency = p->current.samplerate;
 
@@ -648,8 +800,12 @@ audioplayer_err_t audioplayer_play (void) {
                     return AUDIOPLAYER_ERR_IO;
                 }
                 mp3_reset_decoder(&p->current);
+                mp3_ring_reset();
             }
         }
+        /* SC64SS：开始播放前先把 PCM 环灌满一次。否则 mixer_try_play 第一次就要
+         * 同步解码好几帧 MP3（开音乐/切歌时卡一下）。 */
+        mp3_ring_pump(MP3_PLAY_PREFILL_US);
         mixer_ch_play(SOUND_MP3_PLAYER_CHANNEL, &p->wave);
     }
     return AUDIOPLAYER_OK;
@@ -726,6 +882,7 @@ audioplayer_err_t audioplayer_seek (int seconds) {
     }
 
     mp3_reset_decoder(&p->current);
+    mp3_ring_reset();
     mp3_fill_buffer(&p->current);
     p->current.file_pos = ftell(p->current.f);
 
@@ -736,6 +893,7 @@ audioplayer_err_t audioplayer_seek (int seconds) {
 
     p->current.seek_predecode_frames = (position == p->current.data_start) ? 0 : SEEK_PREDECODE_FRAMES;
 
+    mp3_ring_pump(MP3_PLAY_PREFILL_US);   /* SC64SS：重新开始前先灌满 PCM 环 */
     if (was_playing) mixer_ch_play(SOUND_MP3_PLAYER_CHANNEL, &p->wave);
     return AUDIOPLAYER_OK;
 }

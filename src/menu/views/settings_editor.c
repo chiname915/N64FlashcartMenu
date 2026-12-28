@@ -693,7 +693,7 @@ static component_context_menu_t options_context_menu = {
         { .text = setting_toggle_text[SETTING_TOGGLE_SHOW_SAVE_FILES], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SHOW_SAVE_FILES, .stay = true },
         { .text = setting_toggle_text[SETTING_TOGGLE_SHOW_CHEAT_FILES], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_SHOW_CHEAT_FILES, .stay = true },
         { .text = setting_toggle_text[SETTING_TOGGLE_WRAP_FILE_LIST], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_WRAP_FILE_LIST, .stay = true },
-        { .text = "Hook 高级设置", .submenu = &set_hook_options_menu },
+        { .text = "Hook 高级设置(全局设置)", .submenu = &set_hook_options_menu },
         { .text = shadow_cpak_enabled_text, .action = toggle_shadow_cpak_enabled, .stay = true },
         { .text = setting_toggle_text[SETTING_TOGGLE_PAL60], .action = toggle_setting_option, .arg = (void *)(uintptr_t)SETTING_TOGGLE_PAL60, .stay = true },
         { .text = "重置按钮", .submenu = &set_reset_button_context_menu },

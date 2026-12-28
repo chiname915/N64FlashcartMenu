@@ -70,6 +70,11 @@
 // 设置）；build_ce.sh 可以在二分调试时将其关闭。
 #define SC64SS_WATCH_READS 1
 #define SC64SS_REINSTALL_STUB_ADDRESS   (0x80000360)
+// SC64SS：神游（iQue）ROM 的 libultra 启动参数（__osBb*）占用了向量页 0x35C..0x3BC，门控/重装桩
+// 改放到 0x240（0x200/0x22C/0x238/0x2E8 等可能被游戏检查的字保持不动；6102/6103 系的 iQue ROM 的
+// 0x200..0x2FF 是空闲的）。必须与 build.sh 中 lowpage_iq.ld、monitor.S GATE_HOME 及 hook.c 的
+// boot_ranges_iq 保持一致。
+#define SC64SS_IQUE_GATE_ADDRESS        (0x80000240)
 // SC64SS：备用向量页布局（lowpage.S SC64SS_LP_ALT、lowpage_alt.ld），用于某个
 // 首次中断后会清除 0x300 以下页面的游戏（Pokemon Stadium 2）：
 // 引擎位于 0x360（该驻地可幸存），其尾部位于 0x3C0 的前端中，当门控存在于 0x200 时
@@ -155,7 +160,7 @@ static inline uint32_t cheats_calc_x106_xor(uint8_t seed, uint8_t offset) {
  * @param target 目标地址。
  * @return 如果无法应用补丁（不支持的 IPL3）则返回 true，成功则返回 false。
  */
-static bool cheats_patch_ipl3 (cic_type_t cic_type, io32_t *target) {
+static bool cheats_patch_ipl3 (cic_type_t cic_type, io32_t *target, bool ique_boot) {
     uint32_t patch_offset = 0;
     uint32_t j_instruction = I_J((uint32_t)(target));
 
@@ -172,7 +177,31 @@ static bool cheats_patch_ipl3 (cic_type_t cic_type, io32_t *target) {
     case CIC_x103: patch_offset = 472; break;
     case CIC_x105: patch_offset = 499; break;
     case CIC_x106: patch_offset = 488; break;
-    default: return true;
+    default: break;
+    }
+
+    if (patch_offset == 0) {
+        // SC64SS：神游（iQue）启动代码（CRC32 0xCD19FEF1 / 0xB98CED9A / 0xE71C2766；CIC 检测为
+        // 未知，种子为 6101 系的 0x3F）。它们不是零售版 IPL3；与零售版一样，以一条 `jr $t1`
+        // 把控制权交给 ROM 头中的入口（t1 = boot address）。在启动代码通常结束的位置找唯一的
+        // `jr $t1` 并改为跳转修补器；找不到或不唯一则不安装（游戏照常启动，只是没有 hook）。
+        if (!ique_boot) {
+            return true;
+        }
+        uint32_t found = 0, n = 0;
+        for (uint32_t i = 400; i < 600; i++) {
+            if (cpu_io_read(&ipl3[i]) == I_JR(REG_T1)) {
+                found = i;
+                n++;
+            }
+        }
+        if (n != 1) {
+            debugf("SC64SS: iQue bootcode: %lu hand-off candidates, the routine stays out\n", (unsigned long) n);
+            return true;
+        }
+        debugf("SC64SS: iQue bootcode: hand-off jr $t1 at word %lu -> patcher\n", (unsigned long) found);
+        cpu_io_write(&ipl3[found], j_instruction);
+        return false;
     }
 
     // 注意：检查 "jr $t1" 指令
@@ -328,20 +357,25 @@ static io32_t *cheats_emit_copy (io32_t *p, uint32_t src, uint32_t dst, uint32_t
 _Static_assert(PATCHER_ADDRESS == SC64SS_LDBOOT_PATCHER_RAM, "cheats.h: the libdragon stub restores the patcher here");
 _Static_assert(ENGINE_TEMPORARY_ADDRESS == SC64SS_LDBOOT_ENGINE_RAM, "cheats.h: the libdragon stub restores the engine's copy here");
 
-bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *hook_blob, uint32_t hook_size, const uint32_t *boot_patches, uint32_t boot_patch_count, bool hook_borrowed, bool watch_reads, bool libdragon, uint32_t hook_staging_pi, uint32_t hook_monitor_pi, bool hook_lp_alt) {
+bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *hook_blob, uint32_t hook_size, const uint32_t *boot_patches, uint32_t boot_patch_count, bool hook_borrowed, bool watch_reads, bool libdragon, uint32_t hook_staging_pi, uint32_t hook_monitor_pi, bool hook_lp_alt, bool gate_iq) {
     // SC64SS：借用模式监视器的驻地及其向量页片段：指 SDRAM 中的那些，
     // 或卡带借用布局中的那些（监视器位于卡带闪存中，其片段专门为其链接）
     uint32_t monitor_pi = hook_monitor_pi ? hook_monitor_pi : SC64SS_MONITOR_PI;
     bool cb = (hook_monitor_pi != 0) && (hook_monitor_pi != SC64SS_MONITOR_PI);
     // 备用向量页布局：仅与卡带借用监视器一起使用（其安装器的备用版本）
     bool alt = hook_lp_alt && cb && SC64SS_HOOK64_ALT_PRESENT;
-    const uint32_t *lp_360 = alt ? sc64ss_lowpage64b_200 : cb ? sc64ss_lowpage64_360 : sc64ss_lowpage_360;   // 门控（在备用布局中位于 0x200）
+    // 神游布局：门控/重装桩位于 0x240 而不是 0x360（与 alt 互斥；iQue ROM 不会走卡带直连/备用布局）
+    bool iq = gate_iq && !alt && !cb;
+    uint32_t gate_addr = iq ? SC64SS_IQUE_GATE_ADDRESS : SC64SS_REINSTALL_STUB_ADDRESS;
+    const uint32_t *lp_360 = alt ? sc64ss_lowpage64b_200 : cb ? sc64ss_lowpage64_360
+                           : iq ? sc64ss_lowpage_iq_240 : sc64ss_lowpage_360;   // 门控（备用布局 0x200，神游 0x240）
     const uint32_t *lp_130 = alt ? sc64ss_lowpage64b_130 : cb ? sc64ss_lowpage64_130 : sc64ss_lowpage_130;
     const uint32_t *lp_1dc = alt ? sc64ss_lowpage64b_1dc : cb ? sc64ss_lowpage64_1dc : sc64ss_lowpage_1dc;   // 备用布局中的 EXIT 本身，否则为预安装检查
     const uint32_t *lp_0f0 = alt ? sc64ss_lowpage64b_0f0 : cb ? sc64ss_lowpage64_0f0 : sc64ss_lowpage_0f0;
     const uint32_t *lp_110 = alt ? sc64ss_lowpage64b_110 : cb ? sc64ss_lowpage64_110 : sc64ss_lowpage_110;
     const uint32_t *lp_3c0 = sc64ss_lowpage64b_3c0;   // 备用布局的前端
-    uint32_t lp_360_words = alt ? sc64ss_lowpage64b_200_words : cb ? sc64ss_lowpage64_360_words : sc64ss_lowpage_360_words;
+    uint32_t lp_360_words = alt ? sc64ss_lowpage64b_200_words : cb ? sc64ss_lowpage64_360_words
+                          : iq ? sc64ss_lowpage_iq_240_words : sc64ss_lowpage_360_words;
     uint32_t lp_130_words = alt ? sc64ss_lowpage64b_130_words : cb ? sc64ss_lowpage64_130_words : sc64ss_lowpage_130_words;
     uint32_t lp_1dc_words = alt ? sc64ss_lowpage64b_1dc_words : cb ? sc64ss_lowpage64_1dc_words : sc64ss_lowpage_1dc_words;
     uint32_t lp_0f0_words = alt ? sc64ss_lowpage64b_0f0_words : cb ? sc64ss_lowpage64_0f0_words : sc64ss_lowpage_0f0_words;
@@ -367,7 +401,7 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *
     // SC64SS：libdragon 的 IPL3 不是在 DMEM 中修补的；其在卡带上的第三阶段
     // 被指向该桩（boot.c），该桩像零售版 IPL3 那样以 t1 中的
     // 入口点进入此补丁程序。
-    if (!libdragon && cheats_patch_ipl3(cic_type, patcher_start)) {
+    if (!libdragon && cheats_patch_ipl3(cic_type, patcher_start, gate_iq)) {
         return false;
     }
 
@@ -619,16 +653,16 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *
     // 驻地，而 hook 留在暂存副本中等待卡带监视器拉入。
     uint32_t borrow = hook_borrowed && (hook_blob != NULL) && ((uint32_t)(final_engine_address) == lowpage_engine);
     uint32_t tail_target = (borrow && (SC64SS_BISECT == 1 || SC64SS_BISECT == 2 || SC64SS_BISECT == 12)) ? RELOCATED_EXCEPTION_HANDLER_ADDRESS
-                         : (lowpage || borrow) ? SC64SS_REINSTALL_STUB_ADDRESS
+                         : (lowpage || borrow) ? gate_addr
                          : (hook_address ? hook_address : RELOCATED_EXCEPTION_HANDLER_ADDRESS);
     if (alt && borrow) {
         // 备用布局：尾部永久落入 0x3C0 的前端（当门控在 0x200 时它运行门控，
         // 不在时则运行卡带安装器）
         *engine_p++ = I_J(SC64SS_LOWPAGE_ALT_FRONT_ADDRESS);
         *engine_p++ = I_NOP();
-    } else if (borrow && (tail_target == SC64SS_REINSTALL_STUB_ADDRESS)) {
+    } else if (borrow && (tail_target == gate_addr)) {
         // 借用模式：通过预安装检查进入安装器（k0 = 监视器 kseg1 基址的
-        // lui，检查会加上低半部分）；安装器运行后变为 j 0x360 / nop
+        // lui，检查会加上低半部分）；安装器运行后变为 j gate_addr / nop
         // 安装器已运行一次
         *engine_p++ = I_J(SC64SS_LOWPAGE_1DC_ADDRESS);
         *engine_p++ = I_LUI(REG_K0, ((0xA0000000UL | monitor_pi) >> 16));
@@ -767,8 +801,8 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *
         *patcher_p++ = I_ADDIU(REG_T3, REG_T3, A_OFFSET((uint32_t)(engine_end)));
         *patcher_p++ = I_LUI(REG_T4, A_BASE((uint32_t)(engine_p)));
         *patcher_p++ = I_ADDIU(REG_T4, REG_T4, A_OFFSET((uint32_t)(engine_p)));
-        *patcher_p++ = I_LUI(REG_T5, A_BASE(SC64SS_REINSTALL_STUB_ADDRESS));
-        *patcher_p++ = I_ADDIU(REG_T5, REG_T5, A_OFFSET(SC64SS_REINSTALL_STUB_ADDRESS));
+        *patcher_p++ = I_LUI(REG_T5, A_BASE(gate_addr));
+        *patcher_p++ = I_ADDIU(REG_T5, REG_T5, A_OFFSET(gate_addr));
         *patcher_p++ = I_ORI(REG_T6, REG_ZERO, 0);
         *patcher_p++ = I_LW(REG_K1, 0, REG_T3);
         *patcher_p++ = I_SW(REG_K1, 0, REG_T5);
@@ -776,8 +810,8 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *
         *patcher_p++ = I_ADDIU(REG_T5, REG_T5, 4);
         *patcher_p++ = I_BNE(REG_T3, REG_T4, -5);
         *patcher_p++ = I_ADDIU(REG_T6, REG_T6, 4);
-        *patcher_p++ = I_LUI(REG_T5, A_BASE(SC64SS_REINSTALL_STUB_ADDRESS));
-        *patcher_p++ = I_ADDIU(REG_T5, REG_T5, A_OFFSET(SC64SS_REINSTALL_STUB_ADDRESS));
+        *patcher_p++ = I_LUI(REG_T5, A_BASE(gate_addr));
+        *patcher_p++ = I_ADDIU(REG_T5, REG_T5, A_OFFSET(gate_addr));
         *patcher_p++ = I_CACHE(HIT_WRITE_BACK_D, 0, REG_T5);
         *patcher_p++ = I_CACHE(HIT_INVALIDATE_I, 0, REG_T5);
         *patcher_p++ = I_ADDIU(REG_T6, REG_T6, -D_CACHE_LINE_SIZE);

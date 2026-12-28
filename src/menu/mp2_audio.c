@@ -4,6 +4,10 @@
  *
  * 复用 libdragon 内置 pl_mpeg 的 demuxer/audio decoder 符号（已链接在
  * libdragon.a 中），但使用较小的流缓冲，避免 4MB 主机内存紧张。
+ *
+ * 解码后的 PCM 会放入预解码环。混音回调正常只做内存拷贝；实际读盘
+ * 和解码由主循环空闲时间（视频等待显示缓冲时）按时间预算推进，避免
+ * 在 mixer_try_play 的必经路径上同步读 SD 卡/解码 MP2 导致画面卡顿。
  */
 
 #include <libdragon.h>
@@ -58,13 +62,18 @@ int plm_audio_get_samplerate(plm_audio_t *self);
 plm_samples_t *plm_audio_decode(plm_audio_t *self);
 void plm_audio_rewind(plm_audio_t *self);
 
-#define MP2_FILE_BUFFER_SIZE_SMALL   (64 * 1024)
-#define MP2_FILE_BUFFER_SIZE_LARGE   (256 * 1024)
+/* 8KB 分块读取 SD：单次阻塞时间短，配合 PCM 环不会造成明显掉帧 */
+#define MP2_IO_CHUNK_SIZE            (8 * 1024)
+/* 文件缓冲需能容纳一个最大 PES 包（65535 字节）+ 一个读取分块 */
+#define MP2_FILE_BUFFER_SIZE_SMALL   (80 * 1024)
+#define MP2_FILE_BUFFER_SIZE_LARGE   (136 * 1024)
 #define MP2_AUDIO_BUFFER_SIZE_SMALL  (16 * 1024)
-#define MP2_AUDIO_BUFFER_SIZE_LARGE  (64 * 1024)
+#define MP2_AUDIO_BUFFER_SIZE_LARGE  (32 * 1024)
 #define MP2_AUDIO_PACKET_TYPE   0xC0 /* PES audio stream 0 */
-#define MP2_IO_CHUNK_SIZE_SMALL (32 * 1024)
-#define MP2_IO_CHUNK_SIZE_LARGE (64 * 1024)
+
+/* PCM 预解码环：4MB 主机约 186ms，8MB 主机约 372ms 的 44.1kHz 立体声 */
+#define MP2_RING_FRAMES_SMALL        (8192)
+#define MP2_RING_FRAMES_LARGE        (16384)
 
 struct mp2_audio_s {
     FILE *file;
@@ -81,10 +90,16 @@ struct mp2_audio_s {
     bool started;
 
     int16_t pcm[PLM_AUDIO_SAMPLES_PER_FRAME * 2];
-    int pcm_frames;
-    int pcm_offset;
+    int16_t *ring;
+    uint32_t ring_cap;
+    uint32_t ring_mask;
+    uint32_t ring_r;
+    uint32_t ring_w;
+    uint32_t ring_pos;          /* ring_r 对应的绝对采样位置（单声道帧数） */
     uint32_t samplerate;
 };
+
+static mp2_audio_t *mp2_active_audio = NULL;
 
 /* plm_buffer_signal_end() 在空缓冲上不能标记 EOF，追加一个填充字节确保结束标志生效 */
 static void mp2_signal_end(plm_buffer_t *buf) {
@@ -129,6 +144,12 @@ static void mp2_audio_load_cb(plm_buffer_t *buf, void *user) {
     }
 }
 
+static void mp2_ring_reset(mp2_audio_t *audio) {
+    audio->ring_r = 0;
+    audio->ring_w = 0;
+    audio->ring_pos = 0;
+}
+
 static void mp2_rewind(mp2_audio_t *audio) {
     if (audio->file) {
         fseek(audio->file, 0, SEEK_SET);
@@ -141,12 +162,12 @@ static void mp2_rewind(mp2_audio_t *audio) {
     if (audio->audio_dec) {
         plm_audio_rewind(audio->audio_dec);
     }
-    audio->pcm_frames = 0;
-    audio->pcm_offset = 0;
+    mp2_ring_reset(audio);
 }
 
-static bool mp2_decode_next_frame(mp2_audio_t *audio) {
-    if (!audio->audio_dec) return false;
+/** 解码一帧 MP2 到 audio->pcm，返回帧数（0 表示结束/失败）。 */
+static int mp2_decode_pcm_frame(mp2_audio_t *audio) {
+    if (!audio->audio_dec || audio->audio_eof) return 0;
 
     for (int tries = 0; tries < 32; tries++) {
         plm_samples_t *samples = plm_audio_decode(audio->audio_dec);
@@ -163,59 +184,129 @@ static bool mp2_decode_next_frame(mp2_audio_t *audio) {
                 else if (f < -1.0f) f = -1.0f;
                 audio->pcm[i] = (int16_t)(f * 32767.0f);
             }
-            audio->pcm_frames = (int)count;
-            audio->pcm_offset = 0;
-            return true;
+            return (int)count;
         }
         if (!audio->demux || audio->audio_eof) {
-            return false;
+            return 0;
         }
     }
-    return false;
+    return 0;
+}
+
+static void mp2_ring_push(mp2_audio_t *audio, const int16_t *src, int count) {
+    uint32_t w = audio->ring_w & audio->ring_mask;
+    uint32_t first = audio->ring_cap - w;
+    if (first > (uint32_t)count) first = (uint32_t)count;
+    memcpy(&audio->ring[(size_t)w * 2], src,
+        (size_t)first * 2 * sizeof(int16_t));
+    if ((uint32_t)count > first) {
+        memcpy(audio->ring, src + (size_t)first * 2,
+            (size_t)((uint32_t)count - first) * 2 * sizeof(int16_t));
+    }
+    audio->ring_w += (uint32_t)count;
+}
+
+static void mp2_ring_pop(mp2_audio_t *audio, int16_t *dst, int count) {
+    uint32_t r = audio->ring_r & audio->ring_mask;
+    uint32_t first = audio->ring_cap - r;
+    if (first > (uint32_t)count) first = (uint32_t)count;
+    memcpy(dst, &audio->ring[(size_t)r * 2],
+        (size_t)first * 2 * sizeof(int16_t));
+    if ((uint32_t)count > first) {
+        memcpy(dst + (size_t)first * 2, audio->ring,
+            (size_t)((uint32_t)count - first) * 2 * sizeof(int16_t));
+    }
+    audio->ring_r += (uint32_t)count;
+    audio->ring_pos += (uint32_t)count;
+}
+
+/** 解码一帧并放入环。返回 1=成功，0=结束/失败，-1=环空间不足。 */
+static int mp2_ring_fill_one(mp2_audio_t *audio) {
+    if (!audio->ring) return 0;
+    uint32_t used = audio->ring_w - audio->ring_r;
+    if ((audio->ring_cap - used) < PLM_AUDIO_SAMPLES_PER_FRAME) {
+        return -1;
+    }
+    int count = mp2_decode_pcm_frame(audio);
+    if (count <= 0) {
+        audio->audio_eof = true;
+        return 0;
+    }
+    mp2_ring_push(audio, audio->pcm, count);
+    return 1;
+}
+
+static void mp2_audio_pump_internal(mp2_audio_t *audio, int max_frames) {
+    if (!audio || !audio->started || !audio->ring || audio->audio_eof) return;
+
+    uint32_t high_water = audio->ring_cap - (PLM_AUDIO_SAMPLES_PER_FRAME * 2);
+    while (max_frames-- > 0) {
+        uint32_t used = audio->ring_w - audio->ring_r;
+        if (used >= high_water) break;
+        /* 每次最多解一帧，单片约 26ms 音频，把阻塞分散到多帧空闲时间里 */
+        if (mp2_ring_fill_one(audio) <= 0) break;
+    }
+}
+
+void mp2_audio_pump_active(void) {
+    /* 视频 wait-loop 每轮只补一帧，避免单次 poll 长时间占用 */
+    mp2_audio_pump_internal(mp2_active_audio, 1);
+}
+
+static void mp2_wave_zero(samplebuffer_t *sbuf, int wlen) {
+    if (wlen <= 0) return;
+    int16_t *out = (int16_t *)samplebuffer_append(sbuf, wlen);
+    memset(out, 0, (size_t)wlen * 2 * sizeof(int16_t));
+}
+
+/** 从曲目起点解码并丢弃 target 之前的帧，环起始位置定位到 target。 */
+static bool mp2_seek_to(mp2_audio_t *audio, uint32_t target) {
+    mp2_rewind(audio);
+    uint32_t remaining = target;
+    while (remaining > 0) {
+        int count = mp2_decode_pcm_frame(audio);
+        if (count <= 0) {
+            audio->audio_eof = true;
+            return false;
+        }
+        if (remaining >= (uint32_t)count) {
+            remaining -= (uint32_t)count;
+        } else {
+            mp2_ring_push(audio, audio->pcm + (size_t)remaining * 2,
+                count - (int)remaining);
+            remaining = 0;
+        }
+    }
+    audio->ring_pos = target;
+    return true;
 }
 
 static void mp2_wave_read(void *ctx, samplebuffer_t *sbuf,
     int wpos, int wlen, bool seeking) {
     mp2_audio_t *audio = (mp2_audio_t *)ctx;
 
-    if (seeking) {
-        /* The mixer can request arbitrary sample positions. Restart the PS
-         * demuxer and discard decoded MP2 frames until that point. */
-        mp2_rewind(audio);
-        int remaining = wpos > 0 ? wpos : 0;
-        while (remaining > 0) {
-            if (!mp2_decode_next_frame(audio)) {
-                audio->pcm_frames = 0;
-                audio->pcm_offset = 0;
-                break;
-            }
-
-            int take = (remaining < audio->pcm_frames)
-                ? remaining : audio->pcm_frames;
-            audio->pcm_offset = take;
-            remaining -= take;
-            if (audio->pcm_offset >= audio->pcm_frames) {
-                audio->pcm_frames = 0;
-                audio->pcm_offset = 0;
-            }
+    if (seeking && (uint32_t)wpos != audio->ring_pos) {
+        uint32_t target = (wpos > 0) ? (uint32_t)wpos : 0;
+        if (!mp2_seek_to(audio, target)) {
+            mp2_wave_zero(sbuf, wlen);
+            return;
         }
     }
 
     while (wlen > 0) {
-        if (audio->pcm_offset >= audio->pcm_frames) {
-            if (!mp2_decode_next_frame(audio)) {
-                int16_t *out = (int16_t *)samplebuffer_append(sbuf, wlen);
-                memset(out, 0, (size_t)wlen * 2 * sizeof(int16_t));
+        uint32_t used = audio->ring_w - audio->ring_r;
+        if (used == 0) {
+            if (audio->audio_eof || (mp2_ring_fill_one(audio) <= 0)) {
+                audio->audio_eof = true;
+                mp2_wave_zero(sbuf, wlen);
                 return;
             }
+            used = audio->ring_w - audio->ring_r;
         }
 
-        int available = audio->pcm_frames - audio->pcm_offset;
-        int take = (wlen < available) ? wlen : available;
+        int take = ((uint32_t)wlen < used) ? wlen : (int)used;
         int16_t *out = (int16_t *)samplebuffer_append(sbuf, take);
-        memcpy(out, &audio->pcm[audio->pcm_offset * 2],
-            (size_t)take * 2 * sizeof(int16_t));
-        audio->pcm_offset += take;
+        mp2_ring_pop(audio, out, take);
         wlen -= take;
     }
 }
@@ -232,12 +323,18 @@ mp2_audio_t *mp2_audio_open(const char *path) {
         return NULL;
     }
 
-    /* 8MB 主机使用更大的流和 IO 缓冲，减少 SD 卡读写次数 */
     const bool expanded = is_memory_expanded();
-    audio->io_chunk_size = expanded
-        ? MP2_IO_CHUNK_SIZE_LARGE : MP2_IO_CHUNK_SIZE_SMALL;
+    audio->io_chunk_size = MP2_IO_CHUNK_SIZE;
     audio->io_buf = malloc(audio->io_chunk_size);
     if (!audio->io_buf) goto fail;
+
+    uint32_t ring_frames = expanded
+        ? MP2_RING_FRAMES_LARGE : MP2_RING_FRAMES_SMALL;
+    audio->ring = malloc((size_t)ring_frames * 2 * sizeof(int16_t));
+    if (!audio->ring) goto fail;
+    audio->ring_cap = ring_frames;
+    audio->ring_mask = ring_frames - 1;
+    mp2_ring_reset(audio);
 
     size_t file_buffer_size = expanded
         ? MP2_FILE_BUFFER_SIZE_LARGE : MP2_FILE_BUFFER_SIZE_SMALL;
@@ -296,6 +393,7 @@ fail:
         fclose(audio->file);
     }
     free(audio->io_buf);
+    free(audio->ring);
     free(audio);
     return NULL;
 }
@@ -304,12 +402,22 @@ void mp2_audio_start(mp2_audio_t *audio, int channel) {
     if (!audio || audio->started) return;
     audio->mixer_channel = channel;
     audio->started = true;
+    mp2_active_audio = audio;
+
+    /* 播放开始前先预解几帧，避免首轮 mixer_try_play 同步读盘/解码 */
+    for (int i = 0; i < 3; i++) {
+        if (mp2_ring_fill_one(audio) <= 0) break;
+    }
+
     mixer_ch_play(channel, &audio->wave);
     mixer_ch_set_vol(channel, 1.0f, 1.0f);
 }
 
 void mp2_audio_stop(mp2_audio_t *audio) {
     if (!audio || !audio->started) return;
+    if (mp2_active_audio == audio) {
+        mp2_active_audio = NULL;
+    }
     audio->started = false;
     mixer_ch_stop(audio->mixer_channel);
 }
@@ -318,6 +426,11 @@ double mp2_audio_get_time(mp2_audio_t *audio) {
     if (!audio || !audio->started || audio->samplerate == 0 ||
         !mixer_ch_playing(audio->mixer_channel)) {
         return -1.0;
+    }
+    {
+        uint32_t used = audio->ring_w - audio->ring_r;
+        mp2_audio_pump_internal(audio,
+            (used < (uint32_t)(PLM_AUDIO_SAMPLES_PER_FRAME * 2)) ? 2 : 1);
     }
     /* mixer_ch_get_pos() tracks mixed samples written ahead to the audio
        queue, not samples that have already left the DAC. Subtract the
@@ -355,5 +468,6 @@ void mp2_audio_close(mp2_audio_t *audio) {
         fclose(audio->file);
     }
     free(audio->io_buf);
+    free(audio->ring);
     free(audio);
 }

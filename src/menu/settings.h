@@ -125,6 +125,9 @@ typedef struct {
     /** @brief SC64SS：复位时重新启动的游戏（在上方选项开启期间每次启动时记录，每次启动开始时清除） */
     char *reset_rom_path;
 
+    /** @brief SC64SS：启动 reset_rom_path 的来源页签（0=浏览器，1=历史，2=收藏） */
+    int reset_rom_source;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief 是否允许跳过菜单，在开机或按下 RESET 时直接加载 ROM */
     bool rom_autoload_enabled;

@@ -47,6 +47,7 @@ typedef struct {
     uint32_t hook_staging_pi; /**< SC64SS：hook 暂存副本的卡带 PI 地址（0 表示 SDRAM 暂存区；卡带直连模式暂存于卡带闪存） */
     uint32_t hook_monitor_pi; /**< SC64SS：借用模式监视器的卡带 PI 地址（0 表示 SDRAM 版本；卡带借用布局位于闪存，并带有独立的向量页片段） */
     bool hook_lp_alt; /**< SC64SS：备用向量页布局（引擎位于 0x360，门控位于 0x200；卡带安装器会在游戏清除此页后恢复片段）；仅用于启动器列表中的指定游戏及卡带借用布局 */
+    bool hook_gate_iq; /**< SC64SS：神游（iQue）布局：门控/重装桩改放在 0x240，避开 iQue libultra 启动参数（0x35C..0x3BC）；同时允许修补 iQue 启动代码的移交点 */
 } boot_params_t;
 
 /**

@@ -1,3 +1,4 @@
+#include <libdragon.h>
 #include "utils/fs.h"
 #include "../../flashcart/flashcart.h"
 #include "../shadow_cpak.h"
@@ -113,16 +114,19 @@ void view_startup_init (menu_t *menu) {
     debugf("SC64SS: menu start after a %s reset%s%s, restart note '%s'\n", (sys_reset_type() == RESET_WARM) ? "warm" : "cold",
            menu->exit_start ? " (Exit to menu)" : "", menu->reset_start ? " (the reset button)" : "",
            menu->settings.reset_rom_path);
+    bool start_held = false;
+    joypad_poll();
+    JOYPAD_PORT_FOREACH (port) {
+        if (joypad_get_buttons_held(port).start) {
+            start_held = true;
+        }
+    }
+    char *exit_rom = NULL;
+    int return_source = menu->settings.reset_rom_source;
     if (menu->settings.reset_rom_path[0] != '\0') {
         char *rom = menu->settings.reset_rom_path;
-        bool start_held = false;
-        joypad_poll();
-        JOYPAD_PORT_FOREACH (port) {
-            if (joypad_get_buttons_held(port).start) {
-                start_held = true;
-            }
-        }
         menu->settings.reset_rom_path = strdup("");
+        menu->settings.reset_rom_source = 0;
         settings_save(&menu->settings);
         if (reset && menu->settings.reset_restarts_rom && !start_held) {
             menu->load.rom_path = path_create(rom);
@@ -133,8 +137,43 @@ void view_startup_init (menu_t *menu) {
             free(rom);
             return;
         }
-        free(rom);
+        exit_rom = rom;
     }
+
+    // SC64SS：从游戏内 Hook 面板退出/挂起回到菜单时，直接回到该 ROM 的加载界面。
+    // 路径来自 SD 上 menu/config.ini 的 [reset] rom_path（启动 ROM 时写入，取走即清零）；
+    // 按住 Start 可跳过并直接进入浏览器。
+    if (menu->exit_start && !start_held && exit_rom && (exit_rom[0] != '\0') && file_exists(exit_rom)) {
+        path_free(menu->browser.directory);
+        menu->load.rom_path = path_create(exit_rom);
+        menu->browser.directory = path_clone(menu->load.rom_path);
+        path_pop(menu->browser.directory);
+        path_free(menu->browser.select_file);
+        menu->browser.select_file = path_clone(menu->load.rom_path);
+        // 恢复进入 ROM 时的来源页签（历史/收藏），按路径重新定位索引
+        if (return_source == 1) {
+            for (int i = 0; i < HISTORY_COUNT; i++) {
+                path_t *p = menu->bookkeeping.history_items[i].primary_path;
+                if (p && (strcmp(path_get(p), exit_rom) == 0)) {
+                    menu->load.load_history_id = i;
+                    break;
+                }
+            }
+        } else if (return_source == 2) {
+            for (int i = 0; i < FAVORITES_COUNT; i++) {
+                path_t *p = menu->bookkeeping.favorite_items[i].primary_path;
+                if (p && (strcmp(path_get(p), exit_rom) == 0)) {
+                    menu->load.load_favorite_id = i;
+                    break;
+                }
+            }
+        }
+        menu->load.return_rom_pending = true;
+        menu->next_mode = MENU_MODE_LOAD_ROM;
+        free(exit_rom);
+        return;
+    }
+    free(exit_rom);
 
     if (menu->settings.first_run) {
         menu->settings.first_run = false;

@@ -293,6 +293,15 @@ bool sound_bgm_is_active (void) {
     return bgm_loaded && bgm_mode != BGM_MODE_OFF && !bgm_suspended;
 }
 
+/* SC64SS：把 MP3 解码从混音路径挪到主循环的空闲时段（见 menu.c 的
+ * display == NULL 分支）。预算按单次空档设 6ms，播放不中断但不压帧。 */
+void sound_bgm_prefetch (void) {
+    if (!sound_initialized || sound_suspended) {
+        return;
+    }
+    audioplayer_pump(6000u);
+}
+
 /**
  * @brief 启用或禁用音效。
  * 

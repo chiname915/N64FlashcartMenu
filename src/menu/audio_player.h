@@ -8,6 +8,7 @@
 #define AUDIO_PLAYER_H__
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "id3_parser.h"
 
@@ -77,6 +78,16 @@ void audioplayer_unload(void);
  * @return audioplayer_err_t Error code indicating the result of the process operation.
  */
 audioplayer_err_t audioplayer_process(void);
+
+/**
+ * @brief SC64SS：在主循环空闲时段给 MP3 预解码环补充 PCM。
+ *
+ * 真正耗时的 minimp3 解码和 SD 读取都在这里按时间预算推进，使混音回调里的
+ * wave_read 只做内存拷贝。应在等待显示缓冲的空档调用。
+ *
+ * @param budget_us 本次最多花费的时间（微秒）。至少会尝试解一帧。
+ */
+void audioplayer_pump(uint32_t budget_us);
 
 /**
  * @brief Check if the audio player is playing.

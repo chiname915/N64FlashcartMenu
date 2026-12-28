@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "mpegps.h"
+#include "mp2_audio.h"
 
 /* ---- libdragon 内置 pl_mpeg 的 API 声明（实现位于 libdragon.a） ---- */
 typedef struct plm_buffer_t plm_buffer_t;
@@ -287,6 +288,8 @@ static void mpegps_close(video_t *v) {
 
 static int mpegps_poll(video_t *v) {
     mpegps_t *s = (mpegps_t *)v;
+    /* 等待下一帧显示缓冲的空闲时间也用来补给内嵌 MP2 音轨的预解码环 */
+    mp2_audio_pump_active();
     if (s->buffered_pics <= 0) return 0;
     return plm_video_poll(s->decoder) ? 1 : 0;
 }

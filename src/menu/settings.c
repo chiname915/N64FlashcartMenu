@@ -61,6 +61,7 @@ static settings_t init = {
     /* SC64SS: 重置按钮 */
     .reset_restarts_rom = false,
     .reset_rom_path = "",
+    .reset_rom_source = 0,
 };
 
 /** @brief 初始化设置系统并指定配置文件路径 */
@@ -213,6 +214,7 @@ void settings_load (settings_t *settings) {
     settings->reset_restarts_rom = ini_get_bool(ini, "menu", "reset_restarts_rom", init.reset_restarts_rom);
     free(settings->reset_rom_path);
     settings->reset_rom_path = strdup(ini_get_string(ini, "reset", "rom_path", init.reset_rom_path));
+    settings->reset_rom_source = ini_get_int(ini, "reset", "source", init.reset_rom_source);
 
     ini_free(ini);
 }
@@ -280,6 +282,7 @@ void settings_save (settings_t *settings) {
     ini_set_int(ini, "savestates", "hotkey_step_set", settings->ss_key_set_step);
     ini_set_bool(ini, "menu", "reset_restarts_rom", settings->reset_restarts_rom);   /* SC64SS: 重置按钮 */
     ini_set_string(ini, "reset", "rom_path", settings->reset_rom_path);
+    ini_set_int(ini, "reset", "source", settings->reset_rom_source);
     ini_set_string(ini, "savestates", "screenshot_button", settings->ss_key_shot);
     ini_set_int(ini, "savestates", "screenshot_button_set", settings->ss_key_set_shot);
 

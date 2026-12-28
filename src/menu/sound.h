@@ -92,6 +92,13 @@ void sound_bgm_shutdown(void);
 /** @brief 背景音乐当前是否处于加载/播放状态（用于菜单控制后台解码预算）。 */
 bool sound_bgm_is_active(void);
 
+/**
+ * @brief SC64SS：在主循环等待显示缓冲的空档预解码 MP3，避免列表浏览时掉帧。
+ *
+ * 每个空档最多占用约 6ms；没有音乐在播放时立即返回。
+ */
+void sound_bgm_prefetch(void);
+
 
 /**
  * @brief 设置背景音乐播放模式。

@@ -145,6 +145,7 @@ typedef struct {
         path_t *rom_patch_path;
         bool rom_patch_selecting_rom;
         bool rom_patch_rom_selected;
+        bool return_rom_pending;    /**< SC64SS：从 Hook 退出后回到该 ROM 的加载界面（保留已设置的 rom_path） */
     } load;
 
     struct {

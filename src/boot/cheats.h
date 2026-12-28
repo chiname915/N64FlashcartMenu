@@ -19,7 +19,7 @@
  * @param cheat_list 待安装金手指数组指针。
  * @return 安装成功时返回 true，否则返回 false。
  */
-bool cheats_install(cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *hook_blob, uint32_t hook_size, const uint32_t *boot_patches, uint32_t boot_patch_count, bool hook_borrowed, bool watch_reads, bool libdragon, uint32_t hook_staging_pi, uint32_t hook_monitor_pi, bool hook_lp_alt);
+bool cheats_install(cic_type_t cic_type, uint32_t *cheat_list, const uint32_t *hook_blob, uint32_t hook_size, const uint32_t *boot_patches, uint32_t boot_patch_count, bool hook_borrowed, bool watch_reads, bool libdragon, uint32_t hook_staging_pi, uint32_t hook_monitor_pi, bool hook_lp_alt, bool gate_iq);
 
 // SC64SS：由 libdragon IPL3 启动的 ROM（每个 libdragon ROM 都包含一份开源启动代码）。它会清空全部 RAM，
 // 并在移交控制权前加载游戏 ELF，因此菜单暂存在 RAM 中的内容都会丢失。改为将第三阶段的移交点（从卡带运行）

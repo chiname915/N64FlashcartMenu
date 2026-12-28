@@ -58,6 +58,7 @@ static void menu_init (boot_params_t *boot_params) {
     menu->boot_params->hook_blob = NULL;
     menu->boot_params->hook_size = 0;
     menu->boot_params->hook_borrowed = false;
+    menu->boot_params->hook_gate_iq = false;
     menu->boot_params->watch_reads = true;
     menu->boot_params->boot_patches = NULL;
     menu->boot_params->boot_patch_count = 0;
@@ -365,6 +366,10 @@ void menu_run (boot_params_t *boot_params) {
         if (display != NULL) {
             png_decoder_poll();
             jpeg_decoder_poll();
+        } else {
+            // SC64SS：等待显示缓冲的空档给 MP3 预解码环补水。这样列表浏览时
+            // 混音回调里的 wave_read 只做内存拷贝，不会当场同步解码一整帧 MP3。
+            sound_bgm_prefetch();
         }
 
         usb_comm_poll(menu);

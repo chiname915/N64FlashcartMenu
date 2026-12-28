@@ -28,6 +28,13 @@
 .set noreorder
 .set noat
 
+# 神游（iQue）ROM 的 libultra 启动参数（__osBb*）位于向量页 0x35C..0x3BC，门控不能放在
+# 通常的 0x360；该版本安装器把门控放到 GATE_HOME（由 build.sh 以 -DGATE_HOME 指定），
+# 配套的 LP_DMA 链接在同一片段（lowpage_iq.ld）。
+#ifndef GATE_HOME
+#define GATE_HOME 0x360
+#endif
+
 # hook_cfg offsets (hook.c, checked there with static asserts)
 .set CFG_COMBO_SAVE,    0x28
 .set CFG_COMBO_LOAD,    0x2C
@@ -2148,7 +2155,7 @@ mon_install:
     sd      $t1, (SCRATCH + 0x08)($k0)
     lui     $t0, %hi(mon_install_gate)
     addiu   $t0, $t0, %lo(mon_install_gate)
-    ori     $k0, $k0, 0x0360
+    ori     $k0, $k0, GATE_HOME
     ori     $t1, $zero, 36
 1:  lw      $k1, 0($t0)
     addiu   $t0, $t0, 4
@@ -2173,15 +2180,15 @@ mon_install:
     bnez    $t1, 2b
     addiu   $k0, $k0, 4
     lui     $k0, 0x8000
-    lui     $k1, 0x0800
-    ori     $k1, $k1, 0x00D8            # j 0x80000360
+    lui     $k1, %hi(0x08000000 | (GATE_HOME >> 2))
+    ori     $k1, $k1, %lo(0x08000000 | (GATE_HOME >> 2))   # j $k0 | GATE_HOME
     sw      $k1, 0x00E8($k0)            # the engine's tail (word 22 of the engine at 0x90)
     sw      $zero, 0x00EC($k0)          # nop in its delay slot
     cache   0x19, 0x00E8($k0)
     cache   0x10, 0x00E8($k0)
     ld      $t0, (SCRATCH + 0x00)($k0)
     ld      $t1, (SCRATCH + 0x08)($k0)
-    ori     $k0, $k0, 0x0360
+    ori     $k0, $k0, GATE_HOME
     jr      $k0                         # the gate, for this exception
     nop
 8:  lui     $k0, 0x8000
@@ -2190,11 +2197,15 @@ mon_install:
     nop
 .balign 16
 mon_install_gate:
-.ifdef CARD_STASH
+#ifdef GATE_IQ
+    .incbin "lp_iq_f360.bin"            # the gate + lp_dma linked for 0x240 (iQue visitors)
+#else
+#ifdef CARD_STASH
     .incbin "lp64_f360.bin"             # the 0x360 fragment (gate + lp_dma) linked for this monitor
-.else
+#else
     .incbin "lp_f360.bin"               # the 0x360 fragment (gate + lp_dma), 36 words
-.endif
+#endif
+#endif
     .space  144                         # (padding in case the fragment is shorter)
 .balign 16
 mon_install_exit:

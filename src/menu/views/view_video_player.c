@@ -459,8 +459,8 @@ static bool video_display_size_supported(int w, int h) {
 
 /*
  * 根据剩余堆内存选择视频预解码帧数：
- * - 8MB 扩展内存主机最高可预解码 8 帧，提升 352x288 等视频的流畅度；
- * - 4MB 主机保持保守，避免视频解码缓冲导致 OOM。
+ * - 有扩展内存时最多预解码 24 帧，吸收 SD 读取和解码耗时的短暂波动；
+ * - 4MB 主机最多预解码 3 帧，避免视频解码缓冲导致 OOM。
  */
 static int choose_decode_ahead_pics(int w, int h, bool is_h264) {
     heap_stats_t heap;
@@ -470,7 +470,7 @@ static int choose_decode_ahead_pics(int w, int h, bool is_h264) {
     size_t frame_bytes = (size_t)w * (size_t)h * 3 / 2;
 
     const size_t reserve = is_h264 ? (1024 * 1024) : (768 * 1024);
-    const int max_pics = is_memory_expanded() ? 8 : 2;
+    const int max_pics = is_memory_expanded() ? 24 : 3;
 
     if (frame_bytes == 0 || free_bytes <= reserve) {
         return 1;

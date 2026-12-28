@@ -58,18 +58,20 @@ int plm_audio_get_samplerate(plm_audio_t *self);
 plm_samples_t *plm_audio_decode(plm_audio_t *self);
 void plm_audio_rewind(plm_audio_t *self);
 
-#define MP2_FILE_BUFFER_SIZE_SMALL   (32 * 1024)
-#define MP2_FILE_BUFFER_SIZE_LARGE   (64 * 1024)
-#define MP2_AUDIO_BUFFER_SIZE_SMALL  (8 * 1024)
-#define MP2_AUDIO_BUFFER_SIZE_LARGE  (16 * 1024)
+#define MP2_FILE_BUFFER_SIZE_SMALL   (64 * 1024)
+#define MP2_FILE_BUFFER_SIZE_LARGE   (256 * 1024)
+#define MP2_AUDIO_BUFFER_SIZE_SMALL  (16 * 1024)
+#define MP2_AUDIO_BUFFER_SIZE_LARGE  (64 * 1024)
 #define MP2_AUDIO_PACKET_TYPE   0xC0 /* PES audio stream 0 */
-#define MP2_IO_CHUNK_SIZE       (16384)
+#define MP2_IO_CHUNK_SIZE_SMALL (32 * 1024)
+#define MP2_IO_CHUNK_SIZE_LARGE (64 * 1024)
 
 struct mp2_audio_s {
     FILE *file;
     bool file_eof;
     bool audio_eof;
-    uint8_t io_buf[MP2_IO_CHUNK_SIZE];
+    uint8_t *io_buf;
+    size_t io_chunk_size;
 
     plm_demux_t *demux;
     plm_audio_t *audio_dec;
@@ -97,7 +99,7 @@ static void mp2_file_load_cb(plm_buffer_t *buf, void *user) {
         return;
     }
 
-    size_t n = fread(audio->io_buf, 1, sizeof(audio->io_buf), audio->file);
+    size_t n = fread(audio->io_buf, 1, audio->io_chunk_size, audio->file);
     if (n > 0) {
         plm_buffer_write(buf, audio->io_buf, n);
     } else {
@@ -230,8 +232,13 @@ mp2_audio_t *mp2_audio_open(const char *path) {
         return NULL;
     }
 
-    /* 8MB 主机使用更大的流缓冲，减少 SD 卡读写次数 */
+    /* 8MB 主机使用更大的流和 IO 缓冲，减少 SD 卡读写次数 */
     const bool expanded = is_memory_expanded();
+    audio->io_chunk_size = expanded
+        ? MP2_IO_CHUNK_SIZE_LARGE : MP2_IO_CHUNK_SIZE_SMALL;
+    audio->io_buf = malloc(audio->io_chunk_size);
+    if (!audio->io_buf) goto fail;
+
     size_t file_buffer_size = expanded
         ? MP2_FILE_BUFFER_SIZE_LARGE : MP2_FILE_BUFFER_SIZE_SMALL;
     size_t audio_buffer_size = expanded
@@ -288,6 +295,7 @@ fail:
     if (audio->file) {
         fclose(audio->file);
     }
+    free(audio->io_buf);
     free(audio);
     return NULL;
 }
@@ -346,5 +354,6 @@ void mp2_audio_close(mp2_audio_t *audio) {
     if (audio->file) {
         fclose(audio->file);
     }
+    free(audio->io_buf);
     free(audio);
 }
